@@ -29,6 +29,7 @@ final class AppCoordinator: ObservableObject {
     @Published var voiceActiveSource: VoiceActiveSource = .idle
     @Published var voiceKeyMonitorRunning: Bool = false
     @Published var isPlayingTestTone: Bool = false
+    @Published var voiceEnvironment: VoiceEnvironmentSnapshot = .capture()
 
     @Published var permissions: PermissionSnapshot = .initial
 
@@ -47,7 +48,8 @@ final class AppCoordinator: ObservableObject {
     let voiceCoordinator = VoiceCoordinator()
 
     private var permissionTimer: Timer?
-    private var wakeObserver: NSObjectProtocol?
+    private var wakeObservers: [NSObjectProtocol] = []
+    var wakeRetryItems: [DispatchWorkItem] = []
     private var updaterCancellable: AnyCancellable?
     var lastEventRemoteLayout: RemoteLayoutPreset?
     var touchSwipeRecognizer = RemoteTouchSwipeRecognizer()
@@ -56,10 +58,12 @@ final class AppCoordinator: ObservableObject {
         self.settingsStore = settingsStore
         var loaded = settingsStore.load()
         L10n.setLanguage(loaded.language)
-        if loaded.voice.outputDeviceUID.isEmpty,
-           let preferred = AudioDeviceCatalog.preferredVirtualOutputDevice() {
-            loaded.voice.outputDeviceUID = preferred.uid
-            settingsStore.save(loaded)
+        if let preferred = AudioDeviceCatalog.preferredVirtualOutputDevice() {
+            let currentSelected = AudioDeviceCatalog.outputDevices().first(where: { $0.uid == loaded.voice.outputDeviceUID })
+            if loaded.voice.outputDeviceUID.isEmpty || (currentSelected != nil && currentSelected?.isVirtualLoopbackDevice == false) {
+                loaded.voice.outputDeviceUID = preferred.uid
+                settingsStore.save(loaded)
+            }
         }
         self.config = loaded
         self.activeProfileID = loaded.activeManualProfileID
@@ -86,7 +90,8 @@ final class AppCoordinator: ObservableObject {
         refreshAudioDevices()
         refreshPermissions()
 
-        voiceCoordinator.applySettings(config.voice)
+        voiceCoordinator.applySettings(config.voice, startGlobalFnMonitor: true)
+        voiceEnvironment = voiceCoordinator.environmentSnapshot
         stickEngine.updateSettings(config.gamepad)
         gamepadMonitor.updateSettings(config.gamepad)
 
@@ -107,14 +112,14 @@ final class AppCoordinator: ObservableObject {
             }
         }
 
-        wakeObserver = NSWorkspace.shared.notificationCenter.addObserver(
-            forName: NSWorkspace.didWakeNotification,
-            object: nil,
-            queue: .main
-        ) { [weak self] _ in
-            Task { @MainActor [weak self] in
-                self?.handleSystemWake()
+        let workspaceNC = NSWorkspace.shared.notificationCenter
+        for name in [NSWorkspace.didWakeNotification, NSWorkspace.screensDidWakeNotification] {
+            let token = workspaceNC.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
+                Task { @MainActor [weak self] in
+                    self?.scheduleWakeRecovery()
+                }
             }
+            wakeObservers.append(token)
         }
 
         if config.update.autoCheckOnLaunch {
@@ -128,10 +133,12 @@ final class AppCoordinator: ObservableObject {
     func shutdown() {
         permissionTimer?.invalidate()
         permissionTimer = nil
-        if let wakeObserver {
-            NSWorkspace.shared.notificationCenter.removeObserver(wakeObserver)
-            self.wakeObserver = nil
+        wakeRetryItems.forEach { $0.cancel() }
+        wakeRetryItems.removeAll()
+        for token in wakeObservers {
+            NSWorkspace.shared.notificationCenter.removeObserver(token)
         }
+        wakeObservers.removeAll()
         setKeyListening(false)
         hudController.dismiss()
         actionExecutor.cancelAll()
@@ -153,15 +160,17 @@ final class AppCoordinator: ObservableObject {
 
         if oldConfig.language != config.language {
             L10n.setLanguage(config.language)
+            voiceCoordinator.applySettings(config.voice, startGlobalFnMonitor: true)
+            voiceEnvironment = voiceCoordinator.environmentSnapshot
             applyRemoteHIDPipeline()
-            voiceCoordinator.applySettings(config.voice)
             objectWillChange.send()
         }
         if oldConfig.appearanceMode != config.appearanceMode {
             hudController.applyAppearance(config.appearanceMode)
         }
         if oldConfig.voice != config.voice {
-            voiceCoordinator.applySettings(config.voice)
+            voiceCoordinator.applySettings(config.voice, startGlobalFnMonitor: true)
+            voiceEnvironment = voiceCoordinator.environmentSnapshot
         }
         if oldConfig.remote != config.remote {
             hidMonitor.setFallbackLayoutPreset(primaryRemoteLayout)
@@ -171,7 +180,8 @@ final class AppCoordinator: ObservableObject {
         }
         if oldConfig.remoteMappingEnabled != config.remoteMappingEnabled ||
             oldConfig.voice.triggerKey != config.voice.triggerKey ||
-            oldConfig.voice.triggerStyle != config.voice.triggerStyle {
+            oldConfig.voice.triggerStyle != config.voice.triggerStyle ||
+            oldConfig.voice.voiceTool != config.voice.voiceTool {
             applyRemoteHIDPipeline()
         }
         if oldConfig.gamepad != config.gamepad {
@@ -223,21 +233,29 @@ final class AppCoordinator: ObservableObject {
     }
 
     func refreshAudioDevices() {
-        outputDevices = AudioDeviceCatalog.outputDevices()
-        physicalInputDevices = AudioDeviceCatalog.physicalInputDevices()
-        if config.voice.outputDeviceUID.isEmpty,
-           let preferred = AudioDeviceCatalog.preferredVirtualOutputDevice() {
-            mutateConfig { $0.voice.outputDeviceUID = preferred.uid }
+        if let preferred = AudioDeviceCatalog.preferredVirtualOutputDevice() {
+            let currentSelected = AudioDeviceCatalog.outputDevices().first(where: { $0.uid == config.voice.outputDeviceUID })
+            if config.voice.outputDeviceUID.isEmpty || (currentSelected != nil && currentSelected?.isVirtualLoopbackDevice == false) {
+                mutateConfig { $0.voice.outputDeviceUID = preferred.uid }
+            }
         }
+        outputDevices = AudioDeviceCatalog.virtualOutputDevices(includingSelectedUID: config.voice.outputDeviceUID)
+        physicalInputDevices = AudioDeviceCatalog.physicalInputDevices()
     }
 
     func refreshPermissions() {
+        let neutralizeChanged = voiceCoordinator.refreshEnvironment()
+        if voiceEnvironment != voiceCoordinator.environmentSnapshot {
+            voiceEnvironment = voiceCoordinator.environmentSnapshot
+        }
         PermissionMonitor.shared.fetch { [weak self] snapshot in
             guard let self else { return }
             let changed = self.permissions != snapshot
             self.permissions = snapshot
-            if changed {
+            if changed || neutralizeChanged {
                 self.applyRemoteHIDPipeline()
+            }
+            if changed {
                 self.voiceCoordinator.refreshVoiceKeyMonitor()
             }
         }
@@ -268,6 +286,11 @@ final class AppCoordinator: ObservableObject {
             let activeSwipes = self.activeRemoteButtons.filter(\.isTouchSwipe)
             self.activeRemoteButtons = hidButtons.union(activeSwipes)
         }
+        hidMonitor.onVoiceKeyEdge = { [weak self] pressed in
+            guard let self, !self.keyListen.isListening else { return }
+            self.voiceCoordinator.noteRemoteHardwareVoiceKeyEdge(pressed: pressed)
+            self.bleBridge.notePhysicalVoiceButtonEdge(pressed: pressed)
+        }
         hidMonitor.onVoiceKeyPressed = { [weak self] in
             guard let self else { return }
             if self.keyListen.isListening {
@@ -275,6 +298,7 @@ final class AppCoordinator: ObservableObject {
                 return
             }
             guard !self.bleBridge.state.isReady else { return }
+            self.bleBridge.ensureActiveOrReconnect()
             self.hudController.showVoiceDisconnected()
         }
         hidMonitor.onButtonEvent = { [weak self] button, phase, sourcePreset in
@@ -336,6 +360,14 @@ final class AppCoordinator: ObservableObject {
         }
         voiceCoordinator.onVoiceKeyMonitorStateChanged = { [weak self] running in
             self?.voiceKeyMonitorRunning = running
+        }
+        voiceCoordinator.onRememberedPhysicalInputChanged = { [weak self] uid in
+            guard let self, self.config.voice.rememberedPhysicalInputUID != uid else { return }
+            self.config.voice.rememberedPhysicalInputUID = uid
+            self.settingsStore.save(self.config)
+        }
+        voiceCoordinator.onAudioHardwareRouteChanged = { [weak self] _ in
+            self?.refreshAudioDevices()
         }
 
         actionExecutor.resolveBinding = { [weak self] control in
@@ -402,13 +434,6 @@ final class AppCoordinator: ObservableObject {
                 ),
                 duration: 1.15
             )
-        }
-    }
-
-    private func handleSystemWake() {
-        DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) { [weak self] in
-            self?.applyRemoteHIDPipeline()
-            self?.bleBridge.reconnectNow()
         }
     }
 }

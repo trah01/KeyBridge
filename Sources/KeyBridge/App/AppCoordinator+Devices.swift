@@ -175,6 +175,34 @@ extension AppCoordinator {
             remoteHIDStatus = L10n.tr("按键映射已关闭", "Mapping disabled")
         }
     }
+
+    func resetVoiceSettingsToRecommended() {
+        mutateConfig { $0.voice.resetRemoteVoiceDefaults() }
+    }
+
+    func scheduleWakeRecovery() {
+        wakeRetryItems.forEach { $0.cancel() }
+        wakeRetryItems.removeAll()
+        bleBridge.ensureActiveOrReconnect()
+
+        for delay in [0.5, 2.0, 5.0] {
+            let item = DispatchWorkItem { [weak self] in
+                guard let self else { return }
+                if self.voiceActiveSource == .idle {
+                    let neutralizeVoice = self.voiceCoordinator.shouldNeutralizeRemoteVoiceF5
+                    let shouldMonitorRemote = self.config.remoteMappingEnabled || self.keyListen.isListening
+                    let neutralizeOrdinary = shouldMonitorRemote && self.permissions.inputMonitoring && self.permissions.accessibility
+                    _ = self.hidMapper.apply(
+                        neutralizeVoiceKey: neutralizeVoice,
+                        neutralizeOrdinaryKeys: neutralizeOrdinary
+                    )
+                }
+                self.bleBridge.ensureActiveOrReconnect()
+            }
+            wakeRetryItems.append(item)
+            DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: item)
+        }
+    }
 }
 
 extension AppCoordinator: XiaomiBLEBridgeDelegate {
@@ -206,10 +234,10 @@ extension AppCoordinator: XiaomiBLEBridgeDelegate {
         }
     }
 
-    nonisolated func bleBridgeDidStopVoice(_ bridge: XiaomiBLEBridge) {
+    nonisolated func bleBridgeDidStopVoice(_ bridge: XiaomiBLEBridge, reason: ATVVStopReason) {
         Task { @MainActor [weak self] in
             guard let self, !self.keyListen.isListening else { return }
-            self.voiceCoordinator.remoteVoiceDidStop()
+            self.voiceCoordinator.remoteVoiceDidStop(reason: reason)
         }
     }
 

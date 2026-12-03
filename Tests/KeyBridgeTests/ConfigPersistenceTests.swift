@@ -86,4 +86,25 @@ struct ConfigPersistenceTests {
         #expect(migrated.profiles[0].remoteBindings[.siriOrVoice]?.singleClick == .triggerVoice)
         #expect(migrated.profiles[0].remoteBindings[.swipeUp]?.singleClick == .preset(.arrowUp))
     }
+
+    @Test("Decodes legacy VoiceSettings JSON without voiceTool while preserving custom voice fields")
+    func legacyVoiceSettingsWithoutVoiceToolMigration() throws {
+        let legacyVoiceJSON = """
+        {
+          "keyboardVoiceMonitorEnabled": true,
+          "macMicEnabled": true,
+          "macMicInputDeviceUID": "BuiltInMicrophoneDevice",
+          "outputDeviceUID": "MiRemoteVDevice_UID",
+          "outputVolumePercent": 150,
+          "triggerKey": { "singleModifier": { "_0": "fn" } },
+          "triggerStyle": "hold"
+        }
+        """.data(using: .utf8)!
+
+        let decoded = try JSONDecoder().decode(VoiceSettings.self, from: legacyVoiceJSON)
+        #expect(decoded.outputDeviceUID == "MiRemoteVDevice_UID")
+        #expect(decoded.outputVolumePercent == 150)
+        #expect(decoded.macMicEnabled == true)
+        #expect(decoded.voiceTool == .auto)
+    }
 }

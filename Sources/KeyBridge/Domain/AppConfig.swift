@@ -5,10 +5,63 @@ struct VoiceSettings: Codable, Equatable {
     var outputVolumePercent: Double = 100
     var triggerKey: VoiceTriggerKey = .defaultKey
     var triggerStyle: VoiceTriggerStyle = .hold
+    var voiceTool: VoiceToolMode = .auto
     var macMicEnabled: Bool = false
     var macMicInputDeviceUID: String = ""
     /// 本机键盘语音键监测是否启用（支持 Fn/Cmd/Opt/Ctrl/Shift 及任意组合键）。
     var keyboardVoiceMonitorEnabled: Bool = true
+    /// 自动托管虚拟声卡为系统默认输入前记忆的物理麦克风 UID（退出或停用时自动恢复，对齐 SayAll）。
+    var rememberedPhysicalInputUID: String = ""
+
+    init(
+        outputDeviceUID: String = "",
+        outputVolumePercent: Double = 100,
+        triggerKey: VoiceTriggerKey = .defaultKey,
+        triggerStyle: VoiceTriggerStyle = .hold,
+        voiceTool: VoiceToolMode = .auto,
+        macMicEnabled: Bool = false,
+        macMicInputDeviceUID: String = "",
+        keyboardVoiceMonitorEnabled: Bool = true,
+        rememberedPhysicalInputUID: String = ""
+    ) {
+        self.outputDeviceUID = outputDeviceUID
+        self.outputVolumePercent = outputVolumePercent
+        self.triggerKey = triggerKey
+        self.triggerStyle = triggerStyle
+        self.voiceTool = voiceTool
+        self.macMicEnabled = macMicEnabled
+        self.macMicInputDeviceUID = macMicInputDeviceUID
+        self.keyboardVoiceMonitorEnabled = keyboardVoiceMonitorEnabled
+        self.rememberedPhysicalInputUID = rememberedPhysicalInputUID
+    }
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        outputDeviceUID = try container.decodeIfPresent(String.self, forKey: .outputDeviceUID) ?? ""
+        outputVolumePercent = try container.decodeIfPresent(Double.self, forKey: .outputVolumePercent) ?? 100
+        triggerKey = try container.decodeIfPresent(VoiceTriggerKey.self, forKey: .triggerKey) ?? .defaultKey
+        triggerStyle = try container.decodeIfPresent(VoiceTriggerStyle.self, forKey: .triggerStyle) ?? .hold
+        voiceTool = try container.decodeIfPresent(VoiceToolMode.self, forKey: .voiceTool) ?? .auto
+        macMicEnabled = try container.decodeIfPresent(Bool.self, forKey: .macMicEnabled) ?? false
+        macMicInputDeviceUID = try container.decodeIfPresent(String.self, forKey: .macMicInputDeviceUID) ?? ""
+        keyboardVoiceMonitorEnabled = try container.decodeIfPresent(Bool.self, forKey: .keyboardVoiceMonitorEnabled) ?? true
+        rememberedPhysicalInputUID = try container.decodeIfPresent(String.self, forKey: .rememberedPhysicalInputUID) ?? ""
+    }
+
+    var isRecommendedRemoteDefault: Bool {
+        triggerKey == .defaultKey &&
+            triggerStyle == .hold &&
+            voiceTool == .auto &&
+            !macMicEnabled
+    }
+
+    mutating func resetRemoteVoiceDefaults() {
+        triggerKey = .defaultKey
+        triggerStyle = .hold
+        voiceTool = .auto
+        macMicEnabled = false
+        keyboardVoiceMonitorEnabled = true
+    }
 }
 
 struct GamepadSettings: Codable, Equatable {

@@ -335,7 +335,27 @@ enum VoiceTriggerStyle: String, CaseIterable, Codable, Identifiable {
     var displayName: String {
         switch self {
         case .hold: return L10n.tr("按住说话 (Hold)", "Hold to Talk")
-        case .tapToggle: return L10n.tr("点按切换 (Typeless / 豆包免按)", "Tap to Toggle (Typeless)")
+        case .tapToggle: return L10n.tr("点按切换 (Typeless / 免按)", "Tap to Toggle (Typeless)")
+        }
+    }
+}
+
+enum VoiceToolMode: String, CaseIterable, Codable, Identifiable, Hashable {
+    case auto
+    case doubao
+    case wetype
+    case typeless
+    case custom
+
+    var id: String { rawValue }
+
+    var displayName: String {
+        switch self {
+        case .auto: return L10n.tr("自动识别适配 (推荐)", "Auto Adapt (Recommended)")
+        case .doubao: return L10n.tr("豆包输入法", "Doubao IME")
+        case .wetype: return L10n.tr("微信输入法", "WeType IME")
+        case .typeless: return L10n.tr("Typeless (自动转点按)", "Typeless (Auto Tap)")
+        case .custom: return L10n.tr("其他工具 (仅按触发键)", "Other Tool (Manual)")
         }
     }
 }

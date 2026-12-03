@@ -178,3 +178,144 @@ enum PCMPostprocessor {
         return output
     }
 }
+
+enum ATVVStopReason: Equatable {
+    case remoteRelease
+    case remoteTimeout
+
+    static func parse(_ data: Data) -> ATVVStopReason {
+        let bytes = Array(data)
+        if bytes.count >= 2, bytes[0] == 0x00, bytes[1] == 0x08 {
+            return .remoteTimeout
+        }
+        return .remoteRelease
+    }
+}
+
+/// ATVV 控制报文确定性状态机：防止短按语音键在未收到 0x04 流开始时永久锁死 `microphoneOpened`。
+struct ATVVControlStateMachine {
+    enum Action: Equatable {
+        case capabilitiesReady(ATVVCapabilities)
+        case capabilitiesInvalid
+        case capabilitiesUnsupportedSampleRate
+        case sendCommand(Data, armMicOpenTimeout: Bool)
+        case startStreaming
+        case stopStreaming(ATVVStopReason)
+        case updateSync(predictor: Int, stepIndex: Int)
+    }
+
+    private(set) var capabilities = ATVVCapabilities.defaultCapabilities
+    private(set) var capabilitiesConfirmed = false
+    private(set) var microphoneOpened = false
+    private(set) var isStreaming = false
+    private(set) var sessionID: UInt8 = 0
+
+    mutating func reset() {
+        capabilities = .defaultCapabilities
+        capabilitiesConfirmed = false
+        microphoneOpened = false
+        isStreaming = false
+        sessionID = 0
+    }
+
+    mutating func handleControl(_ data: Data, submitCommand: (Data) -> Bool) -> [Action] {
+        let bytes = Array(data)
+        guard let opcode = bytes.first else { return [] }
+
+        switch opcode {
+        case 0x0B:
+            guard let parsed = ATVVCapabilities.parse(data) else {
+                return [.capabilitiesInvalid]
+            }
+            guard ATVVProtocol.supportsAudio(sampleRate: parsed.sampleRate) else {
+                return [.capabilitiesUnsupportedSampleRate]
+            }
+            capabilities = parsed
+            capabilitiesConfirmed = true
+            return [.capabilitiesReady(parsed)]
+
+        case 0x08:
+            guard capabilitiesConfirmed else { return [] }
+            var actions: [Action] = []
+            if isStreaming {
+                isStreaming = false
+                actions.append(.stopStreaming(.remoteRelease))
+            }
+            let cmd = ATVVProtocol.microphoneOpen(version: capabilities.version, codec: capabilities.selectedCodec)
+            if submitCommand(cmd) {
+                microphoneOpened = true
+                actions.append(.sendCommand(cmd, armMicOpenTimeout: true))
+            }
+            return actions
+
+        case 0x04:
+            guard capabilitiesConfirmed else { return [] }
+            if bytes.count >= 3 {
+                let codec = bytes[2]
+                capabilities = ATVVCapabilities(
+                    version: capabilities.version,
+                    codecs: capabilities.codecs,
+                    interaction: bytes[1],
+                    frameSize: capabilities.frameSize,
+                    selectedCodec: codec,
+                    sampleRate: codec == 0x02 ? 16_000 : 8_000
+                )
+            }
+            guard ATVVProtocol.supportsAudio(sampleRate: capabilities.sampleRate) else { return [] }
+            sessionID = bytes.count >= 4 ? bytes[3] : 0
+            guard !isStreaming else { return [] }
+            isStreaming = true
+            return [.startStreaming]
+
+        case 0x00:
+            let reason = ATVVStopReason.parse(data)
+            microphoneOpened = false
+            guard isStreaming else { return [] }
+            isStreaming = false
+            return [.stopStreaming(reason)]
+
+        case 0x0A:
+            guard bytes.count >= 7 else { return [] }
+            let predictorBits = UInt16(bytes[4]) << 8 | UInt16(bytes[5])
+            return [.updateSync(predictor: Int(Int16(bitPattern: predictorBits)), stepIndex: Int(bytes[6]))]
+
+        default:
+            return []
+        }
+    }
+
+    mutating func handleMicOpenTimeout(submitCommand: (Data) -> Bool) -> Bool {
+        guard microphoneOpened, !isStreaming else { return false }
+        microphoneOpened = false
+        _ = submitCommand(ATVVProtocol.microphoneClose(version: capabilities.version, sessionID: sessionID))
+        return true
+    }
+
+    mutating func beginImplicitStreamingIfAllowed() -> Bool {
+        guard capabilitiesConfirmed, !isStreaming else { return false }
+        isStreaming = true
+        return true
+    }
+
+    mutating func requestHostMicrophoneOpen(submitCommand: (Data) -> Bool) -> Bool {
+        guard capabilitiesConfirmed, !microphoneOpened, !isStreaming else { return false }
+        let cmd = ATVVProtocol.microphoneOpen(version: capabilities.version, codec: capabilities.selectedCodec)
+        guard submitCommand(cmd) else { return false }
+        microphoneOpened = true
+        return true
+    }
+
+    mutating func forceStopStaleStream(submitCommand: (Data) -> Bool) -> Bool {
+        guard isStreaming else { return false }
+        isStreaming = false
+        microphoneOpened = false
+        _ = submitCommand(ATVVProtocol.microphoneClose(version: capabilities.version, sessionID: sessionID))
+        return true
+    }
+
+    mutating func closeMicrophoneIfNeeded(submitCommand: (Data) -> Bool) {
+        guard microphoneOpened || isStreaming else { return }
+        _ = submitCommand(ATVVProtocol.microphoneClose(version: capabilities.version, sessionID: sessionID))
+        microphoneOpened = false
+    }
+}

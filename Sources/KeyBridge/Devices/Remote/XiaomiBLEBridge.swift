@@ -5,7 +5,7 @@ protocol XiaomiBLEBridgeDelegate: AnyObject {
     func bleBridge(_ bridge: XiaomiBLEBridge, didUpdateState state: RemoteConnectionState)
     func bleBridge(_ bridge: XiaomiBLEBridge, didUpdateBattery level: Int?)
     func bleBridgeDidStartVoice(_ bridge: XiaomiBLEBridge)
-    func bleBridgeDidStopVoice(_ bridge: XiaomiBLEBridge)
+    func bleBridgeDidStopVoice(_ bridge: XiaomiBLEBridge, reason: ATVVStopReason)
     func bleBridge(_ bridge: XiaomiBLEBridge, didDecodePCM samples: [Int16])
 }
 
@@ -30,22 +30,21 @@ final class XiaomiBLEBridge: NSObject {
     private var controlChar: CBCharacteristic?
     private var subscribedUUIDs = Set<CBUUID>()
 
-    private var capabilities = ATVVCapabilities.defaultCapabilities
+    private var controlMachine = ATVVControlStateMachine()
     private var capabilitiesRequested = false
-    private var capabilitiesConfirmed = false
     private var decoder = IMAADPCMDecoder()
     private var accumulator = ATVVFrameAccumulator()
     private var pendingSync: (predictor: Int, stepIndex: Int)?
-    private var isStreaming = false
-    private var microphoneOpened = false
-    private var sessionID: UInt8 = 0
     private var lastStopAt: Date?
+    private var lastAudioPacketAt: Date?
+    private let edgeWatchdog = RemoteVoiceEdgeWatchdog()
 
     private var shouldRun = false
     private var failureCount = 0
     private var reconnectItem: DispatchWorkItem?
     private var initTimeoutItem: DispatchWorkItem?
     private var scanTimeoutItem: DispatchWorkItem?
+    private var micOpenTimeoutItem: DispatchWorkItem?
 
     private(set) var state: RemoteConnectionState = .stopped {
         didSet {
@@ -56,8 +55,7 @@ final class XiaomiBLEBridge: NSObject {
 
     func start(rememberedIdentifier: UUID? = nil) {
         targetUUID = rememberedIdentifier
-        shouldRun = true
-        failureCount = 0
+        shouldRun = true; failureCount = 0
         cancelTimers()
         if central == nil {
             central = CBCentralManager(delegate: self, queue: .main)
@@ -67,8 +65,7 @@ final class XiaomiBLEBridge: NSObject {
     }
 
     func reconnectNow() {
-        shouldRun = true
-        failureCount = 0
+        shouldRun = true; failureCount = 0
         cancelTimers()
         closeMicrophoneIfNeeded()
         if let central, let peripheral, peripheral.state != .disconnected {
@@ -82,6 +79,36 @@ final class XiaomiBLEBridge: NSObject {
         } else if central?.state == .poweredOn {
             beginDiscovery()
         }
+    }
+
+    func ensureActiveOrReconnect() {
+        guard !state.isReady else { return }
+        if case .connecting = state { return }
+        if case .initializing = state { return }
+        reconnectNow()
+    }
+
+    func notePhysicalVoiceButtonEdge(pressed: Bool) {
+        edgeWatchdog.handleEdge(
+            pressed: pressed,
+            isReady: state.isReady,
+            isStreaming: controlMachine.isStreaming,
+            onProactiveOpenDue: { [weak self] in
+                guard let self, self.state.isReady,
+                      self.controlMachine.requestHostMicrophoneOpen(submitCommand: { [weak self] in self?.submitCommand($0) ?? false })
+                else { return }
+                self.armMicrophoneOpenTimeout()
+                AppLogger.shared.write("BLE_ATVV host_proactive_mic_open")
+            },
+            onPostReleaseCheckDue: { [weak self] in
+                guard let self, self.controlMachine.isStreaming,
+                      Date().timeIntervalSince(self.lastAudioPacketAt ?? .distantPast) >= 0.85,
+                      self.controlMachine.forceStopStaleStream(submitCommand: { [weak self] in self?.submitCommand($0) ?? false })
+                else { return }
+                AppLogger.shared.write("BLE_ATVV post_release_watchdog_stop")
+                self.finishStreamingStop(reason: .remoteRelease)
+            }
+        )
     }
 
     func forgetTargetAndRescan() {
@@ -137,11 +164,9 @@ final class XiaomiBLEBridge: NSObject {
     }
 
     private func connect(_ candidate: CBPeripheral, using central: CBCentralManager) {
-        scanTimeoutItem?.cancel()
-        scanTimeoutItem = nil
+        scanTimeoutItem?.cancel(); scanTimeoutItem = nil
         central.stopScan()
-        peripheral = candidate
-        candidate.delegate = self
+        peripheral = candidate; candidate.delegate = self
         state = .connecting
         central.connect(candidate, options: nil)
         AppLogger.shared.write("BLE connecting id=\(candidate.identifier.uuidString)")
@@ -155,63 +180,58 @@ final class XiaomiBLEBridge: NSObject {
         failureCount += 1
         let delay = min(30.0, 2.0 * pow(1.6, Double(min(failureCount - 1, 5))))
         state = .reconnecting
-        let item = DispatchWorkItem { [weak self] in
-            self?.beginDiscovery()
-        }
+        let item = DispatchWorkItem { [weak self] in self?.beginDiscovery() }
         reconnectItem = item
         DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: item)
     }
 
     private func cancelTimers() {
-        reconnectItem?.cancel()
-        reconnectItem = nil
-        initTimeoutItem?.cancel()
-        initTimeoutItem = nil
-        scanTimeoutItem?.cancel()
-        scanTimeoutItem = nil
+        reconnectItem?.cancel(); reconnectItem = nil
+        initTimeoutItem?.cancel(); initTimeoutItem = nil
+        scanTimeoutItem?.cancel(); scanTimeoutItem = nil
+        edgeWatchdog.cancelAll()
+        cancelMicOpenTimeout()
+    }
+
+    private func cancelMicOpenTimeout() {
+        micOpenTimeoutItem?.cancel(); micOpenTimeoutItem = nil
     }
 
     private func resetPeripheral() {
-        if isStreaming {
-            stopStreaming()
-        }
+        let wasStreaming = controlMachine.isStreaming
+        cancelMicOpenTimeout()
         peripheral?.delegate = nil
         peripheral = nil
-        transmitChar = nil
-        audioChar = nil
-        controlChar = nil
+        transmitChar = nil; audioChar = nil; controlChar = nil
         subscribedUUIDs.removeAll()
         capabilitiesRequested = false
-        capabilitiesConfirmed = false
-        microphoneOpened = false
+        controlMachine.reset()
         accumulator.reset()
         pendingSync = nil
         decoder.reset()
+        if wasStreaming {
+            lastStopAt = Date()
+            delegate?.bleBridgeDidStopVoice(self, reason: .remoteRelease)
+        }
     }
 
     private func submitCommand(_ data: Data) -> Bool {
         guard let peripheral, let transmitChar else { return false }
         let writeType: CBCharacteristicWriteType = transmitChar.properties.contains(.writeWithoutResponse)
-            ? .withoutResponse
-            : .withResponse
-        if writeType == .withoutResponse && !peripheral.canSendWriteWithoutResponse {
-            return false
-        }
+            ? .withoutResponse : .withResponse
+        if writeType == .withoutResponse && !peripheral.canSendWriteWithoutResponse { return false }
         peripheral.writeValue(data, for: transmitChar, type: writeType)
         return true
     }
 
     private func closeMicrophoneIfNeeded() {
-        guard microphoneOpened || isStreaming else { return }
-        _ = submitCommand(ATVVProtocol.microphoneClose(version: capabilities.version, sessionID: sessionID))
-        microphoneOpened = false
+        cancelMicOpenTimeout()
+        controlMachine.closeMicrophoneIfNeeded { [weak self] cmd in self?.submitCommand(cmd) ?? false }
     }
 
     private func requestCapabilitiesIfReady() {
-        guard !capabilitiesRequested,
-              transmitChar != nil,
-              let audioChar,
-              let controlChar,
+        guard !capabilitiesRequested, transmitChar != nil,
+              let audioChar, let controlChar,
               subscribedUUIDs.contains(audioChar.uuid),
               subscribedUUIDs.contains(controlChar.uuid)
         else { return }
@@ -219,76 +239,69 @@ final class XiaomiBLEBridge: NSObject {
     }
 
     private func handleControl(_ data: Data) {
-        let bytes = Array(data)
-        guard let opcode = bytes.first else { return }
-
-        switch opcode {
-        case 0x0B:
-            guard let parsed = ATVVCapabilities.parse(data) else {
+        let actions = controlMachine.handleControl(data) { [weak self] cmd in self?.submitCommand(cmd) ?? false }
+        for action in actions {
+            switch action {
+            case .capabilitiesInvalid:
                 scheduleReconnect(bypassTarget: true)
-                return
-            }
-            guard ATVVProtocol.supportsAudio(sampleRate: parsed.sampleRate) else {
-                state = .failed("遥控器仅支持 8 kHz 编码，暂不兼容")
+            case .capabilitiesUnsupportedSampleRate:
+                state = .failed("遥控器音频采样率不受支持")
                 scheduleReconnect(bypassTarget: true)
-                return
+            case .capabilitiesReady(let parsed):
+                initTimeoutItem?.cancel(); initTimeoutItem = nil
+                failureCount = 0
+                if let peripheral {
+                    targetUUID = peripheral.identifier
+                    let fallbackName = L10n.tr("蓝牙语音遥控器", "Bluetooth Voice Remote")
+                    state = .ready(name: peripheral.name ?? fallbackName, identifier: peripheral.identifier)
+                    AppLogger.shared.write("BLE ready frame=\(parsed.frameSize) version=\(parsed.version)")
+                }
+            case .sendCommand(_, let armMicOpenTimeout):
+                AppLogger.shared.write("BLE_ATVV mic_open_sent")
+                if armMicOpenTimeout { armMicrophoneOpenTimeout() }
+            case .startStreaming:
+                cancelMicOpenTimeout()
+                edgeWatchdog.cancelHostMicOpen()
+                prepareStreamingStart()
+                AppLogger.shared.write("BLE_ATVV stream_started session=\(controlMachine.sessionID)")
+                delegate?.bleBridgeDidStartVoice(self)
+            case .stopStreaming(let reason):
+                cancelMicOpenTimeout()
+                edgeWatchdog.cancelPostReleaseStop()
+                AppLogger.shared.write("BLE_ATVV stream_stopped reason=\(reason)")
+                finishStreamingStop(reason: reason)
+            case .updateSync(let predictor, let stepIndex):
+                pendingSync = (predictor, stepIndex)
+                accumulator.reset()
             }
-            capabilities = parsed
-            capabilitiesConfirmed = true
-            initTimeoutItem?.cancel()
-            initTimeoutItem = nil
-            failureCount = 0
-            if let peripheral {
-                targetUUID = peripheral.identifier
-                let fallbackName = L10n.tr("蓝牙语音遥控器", "Bluetooth Voice Remote")
-                state = .ready(name: peripheral.name ?? fallbackName, identifier: peripheral.identifier)
-                AppLogger.shared.write("BLE ready frame=\(parsed.frameSize) version=\(parsed.version)")
-            }
-
-        case 0x08:
-            guard capabilitiesConfirmed, !microphoneOpened, !isStreaming else { return }
-            if submitCommand(ATVVProtocol.microphoneOpen(version: capabilities.version, codec: capabilities.selectedCodec)) {
-                microphoneOpened = true
-            }
-
-        case 0x04:
-            guard capabilitiesConfirmed else { return }
-            if bytes.count >= 3 {
-                let codec = bytes[2]
-                capabilities = ATVVCapabilities(
-                    version: capabilities.version,
-                    codecs: capabilities.codecs,
-                    interaction: bytes[1],
-                    frameSize: capabilities.frameSize,
-                    selectedCodec: codec,
-                    sampleRate: codec == 0x02 ? 16_000 : 8_000
-                )
-            }
-            guard ATVVProtocol.supportsAudio(sampleRate: capabilities.sampleRate) else { return }
-            sessionID = bytes.count >= 4 ? bytes[3] : 0
-            startStreaming()
-
-        case 0x00:
-            stopStreaming()
-
-        case 0x0A:
-            guard bytes.count >= 7 else { return }
-            let predictorBits = UInt16(bytes[4]) << 8 | UInt16(bytes[5])
-            pendingSync = (Int(Int16(bitPattern: predictorBits)), Int(bytes[6]))
-            accumulator.reset()
-
-        default:
-            break
         }
     }
 
-    private func handleAudio(_ data: Data) {
-        guard capabilitiesConfirmed else { return }
-        if !isStreaming {
-            if let lastStopAt, Date().timeIntervalSince(lastStopAt) < 0.3 { return }
-            startStreaming()
+    private func armMicrophoneOpenTimeout() {
+        cancelMicOpenTimeout()
+        let timeout = DispatchWorkItem { [weak self] in
+            guard let self else { return }
+            if self.controlMachine.handleMicOpenTimeout(submitCommand: { [weak self] in self?.submitCommand($0) ?? false }) {
+                AppLogger.shared.write("BLE mic_open_timeout reset microphoneOpened=false")
+            }
         }
-        let frames = accumulator.append(data, frameSize: capabilities.frameSize)
+        micOpenTimeoutItem = timeout
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.5, execute: timeout)
+    }
+
+    private func handleAudio(_ data: Data) {
+        guard controlMachine.capabilitiesConfirmed else { return }
+        lastAudioPacketAt = Date()
+        if !controlMachine.isStreaming {
+            if let lastStopAt, Date().timeIntervalSince(lastStopAt) < 0.3 { return }
+            guard controlMachine.beginImplicitStreamingIfAllowed() else { return }
+            cancelMicOpenTimeout()
+            prepareStreamingStart()
+            AppLogger.shared.write("BLE_ATVV implicit_stream_started")
+            delegate?.bleBridgeDidStartVoice(self)
+        }
+        let caps = controlMachine.capabilities
+        let frames = accumulator.append(data, frameSize: caps.frameSize)
         for frame in frames {
             if let sync = pendingSync {
                 decoder.reset(predictor: sync.predictor, stepIndex: sync.stepIndex)
@@ -296,31 +309,25 @@ final class XiaomiBLEBridge: NSObject {
             }
             let decoded = decoder.decode(frame)
             let smoothed = PCMPostprocessor.smooth(decoded)
-            let samples = capabilities.sampleRate == 8_000
+            let samples = caps.sampleRate == 8_000
                 ? PCMPostprocessor.upsample8kTo16k(smoothed)
                 : smoothed
             delegate?.bleBridge(self, didDecodePCM: samples)
         }
     }
 
-    private func startStreaming() {
+    private func prepareStreamingStart() {
         accumulator.reset()
         pendingSync = nil
         decoder.reset()
         lastStopAt = nil
-        guard !isStreaming else { return }
-        isStreaming = true
-        delegate?.bleBridgeDidStartVoice(self)
     }
 
-    private func stopStreaming() {
-        guard isStreaming else { return }
-        isStreaming = false
-        microphoneOpened = false
+    private func finishStreamingStop(reason: ATVVStopReason) {
         accumulator.reset()
         pendingSync = nil
         lastStopAt = Date()
-        delegate?.bleBridgeDidStopVoice(self)
+        delegate?.bleBridgeDidStopVoice(self, reason: reason)
     }
 }
 
@@ -366,7 +373,7 @@ extension XiaomiBLEBridge: CBCentralManagerDelegate {
         }
         state = .initializing
         let timeout = DispatchWorkItem { [weak self] in
-            guard let self, !self.capabilitiesConfirmed else { return }
+            guard let self, !self.controlMachine.capabilitiesConfirmed else { return }
             self.scheduleReconnect(bypassTarget: true)
         }
         initTimeoutItem = timeout

@@ -1,16 +1,56 @@
 import AppKit
 import Combine
+import Darwin
 import SwiftUI
 
 @main
 enum KeyBridgeApp {
     @MainActor
     static func main() {
+        guard SingleInstanceLock.shared.acquire() else {
+            SingleInstanceLock.activateExistingInstance()
+            exit(0)
+        }
         let app = NSApplication.shared
         let delegate = KeyBridgeAppDelegate()
         app.delegate = delegate
         withExtendedLifetime(delegate) {
             app.run()
+        }
+    }
+}
+
+/// 进程级单实例排他锁：防止多个 KeyBridge 进程同时争抢遥控器 BLE ATVV 连接与 HID 映射。
+private final class SingleInstanceLock {
+    static let shared = SingleInstanceLock()
+    private var fileDescriptor: Int32 = -1
+
+    func acquire() -> Bool {
+        if fileDescriptor >= 0 { return true }
+        let supportDir = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
+            ?? FileManager.default.temporaryDirectory
+        let dir = supportDir.appendingPathComponent("KeyBridge", isDirectory: true)
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let lockPath = dir.appendingPathComponent("instance.lock").path
+
+        let fd = open(lockPath, O_CREAT | O_RDWR, S_IRUSR | S_IWUSR)
+        guard fd >= 0 else { return true }
+        if flock(fd, LOCK_EX | LOCK_NB) == 0 {
+            _ = ftruncate(fd, 0)
+            let pidText = "\(ProcessInfo.processInfo.processIdentifier)\n"
+            _ = pidText.withCString { write(fd, $0, strlen($0)) }
+            fileDescriptor = fd
+            return true
+        }
+        close(fd)
+        return false
+    }
+
+    static func activateExistingInstance() {
+        let currentPID = ProcessInfo.processInfo.processIdentifier
+        let bundleID = Bundle.main.bundleIdentifier ?? "cn.trah.KeyBridge"
+        for app in NSRunningApplication.runningApplications(withBundleIdentifier: bundleID) where app.processIdentifier != currentPID {
+            app.activate(options: [.activateAllWindows])
         }
     }
 }

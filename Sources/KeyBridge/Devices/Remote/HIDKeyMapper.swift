@@ -42,8 +42,14 @@ final class HIDKeyMapper {
     private static let recoveryDefaultsKey = "cn.trah.KeyBridge.hid-recovery.v1"
 
     static let voiceSourceUsage: UInt64 = 0x0000_0007_0000_003E
+    static let legacyVoiceSourceUsage: UInt64 = 0x0000_0007_0000_000C
+    static let voiceSourceUsages: Set<UInt64> = [voiceSourceUsage, legacyVoiceSourceUsage]
     static let appleFnDestination: UInt64 = 0x0000_00FF_0000_0003
     static let powerSourceUsage: UInt64 = 0x0000_0007_0000_0066
+
+    static func isVoiceUsage(_ usage: UInt16) -> Bool {
+        usage == 0x003E || usage == 0x000C
+    }
 
     static let ordinarySourceUsages: Set<UInt64> = [
         0x0000_0007_0000_0028, // OK
@@ -83,7 +89,8 @@ final class HIDKeyMapper {
             return false
         }
 
-        let managedSources: Set<UInt64> = Self.ordinarySourceUsages.union([Self.voiceSourceUsage])
+        let managedSources: Set<UInt64> = Self.ordinarySourceUsages.union(Self.voiceSourceUsages)
+        let targetVoiceDst: UInt64 = neutralizeVoiceKey ? 0 : Self.appleFnDestination
         var appliedCount = 0
 
         for entry in services {
@@ -94,11 +101,10 @@ final class HIDKeyMapper {
             saveRecovery()
 
             var desired = current.filter { !managedSources.contains($0.source) }
-            // 语音键策略
-            desired.append(HIDUsageMapping(
-                source: Self.voiceSourceUsage,
-                destination: neutralizeVoiceKey ? 0 : Self.appleFnDestination
-            ))
+            // 语音键策略（同时覆盖 F5 0x3E 与部分固件的 0x0C）
+            for src in Self.voiceSourceUsages.sorted() {
+                desired.append(HIDUsageMapping(source: src, destination: targetVoiceDst))
+            }
             // 普通键与电源键策略
             if neutralizeOrdinaryKeys {
                 for src in Self.ordinarySourceUsages.sorted() {
@@ -109,7 +115,11 @@ final class HIDKeyMapper {
             }
 
             if entry.write(desired) {
-                appliedCount += 1
+                let readback = entry.read()
+                let verified = readback.contains { $0.source == Self.voiceSourceUsage && $0.destination == targetVoiceDst }
+                if verified {
+                    appliedCount += 1
+                }
             }
         }
 
@@ -128,7 +138,7 @@ final class HIDKeyMapper {
             isOrdinaryKeysNeutralized = false
             return
         }
-        let managedSources: Set<UInt64> = Self.ordinarySourceUsages.union([Self.voiceSourceUsage])
+        let managedSources: Set<UInt64> = Self.ordinarySourceUsages.union(Self.voiceSourceUsages)
         for entry in Self.matchingServices() {
             guard let original = originalsByRegistryID[entry.registryID] else { continue }
             let current = entry.read()

@@ -3,6 +3,12 @@ import SwiftUI
 struct VoiceWorkspaceView: View {
     @ObservedObject var coordinator: AppCoordinator
 
+    private var showSystemFnWarning: Bool {
+        coordinator.voiceEnvironment.hasSystemFnConflict &&
+            coordinator.config.voice.triggerKey.usesHardwareFnMapping &&
+            !coordinator.voiceCoordinator.shouldNeutralizeRemoteVoiceF5
+    }
+
     var body: some View {
         VStack(spacing: 0) {
             CompactToolbarHeader(title: L10n.tr("语音输入", "Voice Input")) {
@@ -18,13 +24,24 @@ struct VoiceWorkspaceView: View {
                     .background(DesignTokens.subtleSurface)
                     .clipShape(Capsule())
 
+                    if !coordinator.config.voice.isRecommendedRemoteDefault {
+                        Button {
+                            coordinator.resetVoiceSettingsToRecommended()
+                        } label: {
+                            Label(L10n.tr("恢复默认", "Reset Defaults"), systemImage: "arrow.counterclockwise")
+                        }
+                        .buttonStyle(CleanButtonStyle(variant: .secondary))
+                        .help(L10n.tr("恢复为遥控器推荐的默认 Fn 按住说话与自动适配配置", "Reset to recommended remote voice defaults"))
+                    }
+
                     Button {
                         coordinator.refreshAudioDevices()
+                        coordinator.refreshPermissions()
                     } label: {
                         Image(systemName: "arrow.clockwise")
                     }
                     .buttonStyle(CleanButtonStyle(variant: .secondary))
-                    .help(L10n.tr("刷新音频设备列表", "Refresh Audio Devices"))
+                    .help(L10n.tr("刷新音频设备与输入法环境", "Refresh Audio & IME State"))
 
                     Button {
                         coordinator.playVoiceTestTone()
@@ -43,6 +60,10 @@ struct VoiceWorkspaceView: View {
 
             ScrollView {
                 VStack(alignment: .leading, spacing: DesignTokens.spacingLG) {
+                    if showSystemFnWarning || coordinator.voiceEnvironment.isSayAllRunning {
+                        conflictNoticeCard
+                    }
+                    voiceToolAdaptCard
                     virtualAudioCard
                     voiceTriggerCard
                     macMicMonitorCard
@@ -53,14 +74,80 @@ struct VoiceWorkspaceView: View {
         .background(DesignTokens.windowBackground)
     }
 
+    private var conflictNoticeCard: some View {
+        InsetGroupCard(title: L10n.tr("环境冲突提示", "Environment Notices")) {
+            if showSystemFnWarning {
+                SettingRow(
+                    icon: "globe",
+                    title: L10n.tr(
+                        "系统「按下 🌐 键以」当前设为「\(coordinator.voiceEnvironment.systemFnUsageDescription)」",
+                        "macOS Globe Key is assigned to \"\(coordinator.voiceEnvironment.systemFnUsageDescription)\""
+                    ),
+                    subtitle: L10n.tr(
+                        "会导致点按只闪一下弹窗、长按不触发语音；建议在系统键盘设置中改为「不执行任何操作」",
+                        "Set \"Press 🌐 key to\" -> \"Do Nothing\" in macOS Keyboard Settings so Hold-to-Talk works reliably"
+                    )
+                ) {
+                    Button {
+                        VoiceEnvironmentSnapshot.openSystemKeyboardSettings()
+                    } label: {
+                        Text(L10n.tr("打开键盘设置", "Keyboard Settings"))
+                    }
+                    .buttonStyle(CleanButtonStyle(variant: .secondary))
+                }
+            }
+
+            if showSystemFnWarning && coordinator.voiceEnvironment.isSayAllRunning {
+                HairlineDivider()
+            }
+
+            if coordinator.voiceEnvironment.isSayAllRunning {
+                SettingRow(
+                    icon: "exclamationmark.triangle",
+                    title: L10n.tr("检测到 SayAll 正在后台同时运行", "SayAll Is Running Simultaneously"),
+                    subtitle: L10n.tr(
+                        "两个软件同时争抢同一把遥控器的蓝牙语音通道会导致长按失灵，请退出其中一个",
+                        "Quit SayAll so both apps do not compete for the same remote BLE voice service"
+                    )
+                ) {
+                    KeyCapBadge(text: L10n.tr("需关闭其一", "Conflict"))
+                }
+            }
+        }
+    }
+
+    private var voiceToolAdaptCard: some View {
+        InsetGroupCard(title: L10n.tr("语音工具自动适配", "Voice Tool Adaptation")) {
+            SettingRow(
+                icon: "character.bubble",
+                title: L10n.tr("目标语音输入工具", "Target Voice Tool"),
+                subtitle: L10n.tr(
+                    "当前生效：\(coordinator.voiceCoordinator.effectivePolicy.summaryText)",
+                    "Active policy: \(coordinator.voiceCoordinator.effectivePolicy.summaryText)"
+                )
+            ) {
+                Picker("", selection: Binding<VoiceToolMode>(
+                    get: { coordinator.config.voice.voiceTool },
+                    set: { mode in coordinator.mutateConfig { $0.voice.voiceTool = mode } }
+                )) {
+                    ForEach(VoiceToolMode.allCases) { mode in
+                        Text(mode.displayName).tag(mode)
+                    }
+                }
+                .labelsHidden()
+                .frame(width: 240)
+            }
+        }
+    }
+
     private var virtualAudioCard: some View {
         InsetGroupCard(title: L10n.tr("虚拟声卡输出", "Virtual Audio Output")) {
             SettingRow(
                 icon: "speaker.wave.2",
                 title: L10n.tr("输出声卡设备", "Output Audio Device"),
                 subtitle: L10n.tr(
-                    "将遥控器或本机麦克风音频写入虚拟声卡供语音输入法读取",
-                    "Routes decoded voice audio to virtual driver (e.g. MiRemoteV / BlackHole)"
+                    "遥控器语音写入虚拟声卡并自动作为输入法麦克风，系统输出保持蓝牙音箱/扬声器不变",
+                    "Streams voice to virtual driver and syncs default mic while keeping system speaker output"
                 )
             ) {
                 Picker("", selection: Binding<String>(
@@ -156,7 +243,7 @@ struct VoiceWorkspaceView: View {
             SettingRow(
                 icon: "mic",
                 title: L10n.tr("启用本机麦克风直通虚拟声卡", "Enable Mac Mic Passthrough"),
-                subtitle: L10n.tr("未拿遥控器时，直接用 Mac 麦克风向同一虚拟声卡喂音", "Stream Mac microphone to the same virtual audio device")
+                subtitle: L10n.tr("未拿遥控器时，直接用 Mac 麦克风向同一虚拟声卡喂音（遥控器收音时会自动优先避让）", "Stream Mac microphone to the same virtual audio device")
             ) {
                 Toggle("", isOn: Binding(
                     get: { coordinator.config.voice.macMicEnabled },

@@ -81,4 +81,131 @@ struct ATVVCodecTests {
         #expect(second)
         #expect(!third)
     }
+
+    @Test("Short click 0x08 + 0x00 without 0x04 clears microphoneOpened so subsequent long press succeeds")
+    func shortClickWithoutStreamStartDoesNotBlockLongPress() {
+        var machine = ATVVControlStateMachine()
+        var sentCommands: [Data] = []
+        let submit: (Data) -> Bool = { cmd in
+            sentCommands.append(cmd)
+            return true
+        }
+
+        // 1. Capabilities handshake (v1.0, 16kHz)
+        let capsActions = machine.handleControl(Data([0x0B, 0x01, 0x00, 0x02, 0x03, 0x00, 0x78]), submitCommand: submit)
+        #expect(machine.capabilitiesConfirmed)
+        #expect(capsActions.count == 1)
+
+        // 2. User short-clicks voice button -> 0x08 arrives, MIC_OPEN (0x0C 0x00) sent
+        let shortClickActions = machine.handleControl(Data([0x08, 0x02]), submitCommand: submit)
+        #expect(machine.microphoneOpened)
+        #expect(!machine.isStreaming)
+        #expect(sentCommands == [Data([0x0C, 0x00])])
+        #expect(shortClickActions == [.sendCommand(Data([0x0C, 0x00]), armMicOpenTimeout: true)])
+
+        // 3. Remote immediately aborts with 0x00 before 0x04 AUDIO_START ever arrives
+        let abortActions = machine.handleControl(Data([0x00, 0x02]), submitCommand: submit)
+        #expect(abortActions.isEmpty)
+        #expect(!machine.microphoneOpened)
+        #expect(!machine.isStreaming)
+
+        // 4. User now long-presses voice button -> 0x08 MUST send MIC_OPEN again and start streaming on 0x04
+        let longPressActions = machine.handleControl(Data([0x08, 0x02]), submitCommand: submit)
+        #expect(machine.microphoneOpened)
+        #expect(sentCommands.count == 2)
+        #expect(longPressActions == [.sendCommand(Data([0x0C, 0x00]), armMicOpenTimeout: true)])
+
+        let startActions = machine.handleControl(Data([0x04, 0x01, 0x02, 0x07]), submitCommand: submit)
+        #expect(machine.isStreaming)
+        #expect(machine.sessionID == 0x07)
+        #expect(startActions == [.startStreaming])
+    }
+
+    @Test("Unanswered MIC_OPEN after quick tap recovers via timeout so next long press works")
+    func unansweredMicOpenRecoversViaTimeout() {
+        var machine = ATVVControlStateMachine()
+        var sentCommands: [Data] = []
+        let submit: (Data) -> Bool = { cmd in
+            sentCommands.append(cmd)
+            return true
+        }
+
+        _ = machine.handleControl(Data([0x0B, 0x01, 0x00, 0x02, 0x03, 0x00, 0x78]), submitCommand: submit)
+        _ = machine.handleControl(Data([0x08]), submitCommand: submit)
+        #expect(machine.microphoneOpened)
+
+        // Remote dropped 0x0C after instant tap without sending 0x04 or 0x00
+        let timedOut = machine.handleMicOpenTimeout(submitCommand: submit)
+        #expect(timedOut)
+        #expect(!machine.microphoneOpened)
+        #expect(sentCommands.last == Data([0x0D, 0x00]))
+
+        // Subsequent long press succeeds cleanly
+        let retry = machine.handleControl(Data([0x08]), submitCommand: submit)
+        #expect(machine.microphoneOpened)
+        #expect(retry == [.sendCommand(Data([0x0C, 0x00]), armMicOpenTimeout: true)])
+    }
+
+    @Test("Distinguishes ATVV 60s firmware timeout (0x00 0x08) from normal button release")
+    func parsesStopReason() {
+        #expect(ATVVStopReason.parse(Data([0x00, 0x08])) == .remoteTimeout)
+        #expect(ATVVStopReason.parse(Data([0x00, 0x02])) == .remoteRelease)
+        #expect(ATVVStopReason.parse(Data([0x00])) == .remoteRelease)
+    }
+
+    @Test("Recognizes both F5 (0x3E) and legacy i (0x0C) Xiaomi voice HID usages")
+    func recognizesBothXiaomiVoiceUsages() {
+        #expect(HIDKeyMapper.isVoiceUsage(0x003E))
+        #expect(HIDKeyMapper.isVoiceUsage(0x000C))
+        #expect(!HIDKeyMapper.isVoiceUsage(0x0028))
+    }
+
+    @Test("Dropped 0x00 stop packet does not deadlock subsequent 0x08 voice button press and supports watchdog stop")
+    func droppedStopPacketRecoversOnNewPressAndWatchdog() {
+        var machine = ATVVControlStateMachine()
+        var sentCommands: [Data] = []
+        let submit: (Data) -> Bool = { cmd in
+            sentCommands.append(cmd)
+            return true
+        }
+
+        _ = machine.handleControl(Data([0x0B, 0x01, 0x00, 0x02, 0x03, 0x00, 0x78]), submitCommand: submit)
+        _ = machine.handleControl(Data([0x08, 0x02]), submitCommand: submit)
+        _ = machine.handleControl(Data([0x04, 0x01, 0x02, 0x03]), submitCommand: submit)
+        #expect(machine.isStreaming)
+
+        // Simulate lost 0x00 packet over BLE, followed by a brand-new physical voice press sending 0x08:
+        let recoveryActions = machine.handleControl(Data([0x08, 0x02]), submitCommand: submit)
+        #expect(!machine.isStreaming)
+        #expect(machine.microphoneOpened)
+        #expect(recoveryActions == [
+            .stopStreaming(.remoteRelease),
+            .sendCommand(Data([0x0C, 0x00]), armMicOpenTimeout: true),
+        ])
+
+        // Start second stream, then simulate post-release inactivity watchdog when 0x00 never arrives:
+        _ = machine.handleControl(Data([0x04, 0x01, 0x02, 0x04]), submitCommand: submit)
+        #expect(machine.isStreaming)
+        let forceStopped = machine.forceStopStaleStream(submitCommand: submit)
+        #expect(forceStopped)
+        #expect(!machine.isStreaming)
+        #expect(!machine.microphoneOpened)
+        #expect(sentCommands.last == Data([0x0D, 0x04]))
+    }
+
+    @Test("Host proactive microphone open sends 0x0C when HID voice button is held without 0x08")
+    func hostProactiveMicrophoneOpenWhenIdle() {
+        var machine = ATVVControlStateMachine()
+        var sentCommands: [Data] = []
+        let submit: (Data) -> Bool = { cmd in
+            sentCommands.append(cmd)
+            return true
+        }
+
+        _ = machine.handleControl(Data([0x0B, 0x01, 0x00, 0x02, 0x03, 0x00, 0x78]), submitCommand: submit)
+        let opened = machine.requestHostMicrophoneOpen(submitCommand: submit)
+        #expect(opened)
+        #expect(machine.microphoneOpened)
+        #expect(sentCommands == [Data([0x0C, 0x00])])
+    }
 }

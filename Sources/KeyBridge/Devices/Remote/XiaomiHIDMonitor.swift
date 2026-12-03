@@ -55,6 +55,7 @@ final class XiaomiHIDMonitor {
     var onStatusChanged: (String, Bool) -> Void = { _, _ in }
     var onConnectedRemotesChanged: ([ConnectedRemoteInfo]) -> Void = { _ in }
     var onVoiceKeyPressed: () -> Void = {}
+    var onVoiceKeyEdge: (Bool) -> Void = { _ in }
     var onButtonEvent: (RemoteButton, ButtonPressPhase, RemoteLayoutPreset?) -> Void = { _, _, _ in }
     var onActiveButtonsChanged: (Set<RemoteButton>) -> Void = { _ in }
 
@@ -84,6 +85,12 @@ final class XiaomiHIDMonitor {
     private var voiceKeyDown = false
     private var pressedButtons = Set<RemoteButton>()
     private var fallbackLayoutPreset: RemoteLayoutPreset = .xiaomiStandard
+
+    var isVoiceKeyHeld: Bool {
+        stateLock.lock()
+        defer { stateLock.unlock() }
+        return voiceKeyDown
+    }
 
     func setFallbackLayoutPreset(_ preset: RemoteLayoutPreset) {
         stateLock.lock()
@@ -291,7 +298,7 @@ final class XiaomiHIDMonitor {
 
         guard let usages = RemoteHIDReportParser.usages(reportID: reportID, data: data) else { return }
         let nextDeviceButtons = RemoteButton.buttons(for: usages)
-        let voiceDown = usages.contains(UInt16(truncatingIfNeeded: HIDKeyMapper.voiceSourceUsage))
+        let voiceDown = usages.contains(where: HIDKeyMapper.isVoiceUsage)
         commitButtonState(
             devicePtr: ptr,
             nextDeviceButtons: nextDeviceButtons,
@@ -347,10 +354,10 @@ final class XiaomiHIDMonitor {
         sourcePreset: RemoteLayoutPreset?
     ) {
         stateLock.lock()
-        var voicePressed = false
-        if let voiceDown {
-            voicePressed = voiceDown && !voiceKeyDown
+        var voiceEdge: Bool?
+        if let voiceDown, voiceDown != voiceKeyDown {
             voiceKeyDown = voiceDown
+            voiceEdge = voiceDown
         }
         if let devicePtr {
             if let nextDeviceButtons { deviceButtons[devicePtr] = nextDeviceButtons }
@@ -365,7 +372,7 @@ final class XiaomiHIDMonitor {
 
         let newlyPressed = nextAll.subtracting(prevAll)
         let newlyReleased = prevAll.subtracting(nextAll)
-        guard voicePressed || !newlyPressed.isEmpty || !newlyReleased.isEmpty else { return }
+        guard voiceEdge != nil || !newlyPressed.isEmpty || !newlyReleased.isEmpty else { return }
 
         if armSuppressor {
             for btn in newlyPressed { suppressor.arm(button: btn, isDown: true) }
@@ -374,7 +381,10 @@ final class XiaomiHIDMonitor {
 
         DispatchQueue.main.async { [weak self] in
             guard let self else { return }
-            if voicePressed { self.onVoiceKeyPressed() }
+            if let voiceEdge {
+                self.onVoiceKeyEdge(voiceEdge)
+                if voiceEdge { self.onVoiceKeyPressed() }
+            }
             self.onActiveButtonsChanged(nextAll)
             for btn in newlyPressed { self.onButtonEvent(btn, .press, sourcePreset) }
             for btn in newlyReleased { self.onButtonEvent(btn, .release, sourcePreset) }

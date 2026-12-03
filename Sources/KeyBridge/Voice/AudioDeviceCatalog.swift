@@ -10,6 +10,16 @@ struct AudioDeviceInfo: Identifiable, Equatable, Hashable {
         uid == "MiRemoteV2ch_UID" || name == "MiRemoteV 2ch" ||
             uid == "BlackHole2ch_UID" || name == "BlackHole 2ch"
     }
+
+    var isVirtualLoopbackDevice: Bool {
+        if isRecommendedVirtualDevice { return true }
+        let lower = name.lowercased()
+        if lower.contains("miremotev") || lower.contains("blackhole") ||
+            lower.contains("loopback") || lower.contains("vb-cable") || lower.contains("soundflower") {
+            return true
+        }
+        return AudioDeviceCatalog.transportType(for: id) == kAudioDeviceTransportTypeVirtual
+    }
 }
 
 enum AudioDeviceCatalog {
@@ -23,15 +33,58 @@ enum AudioDeviceCatalog {
             }
     }
 
+    /// 仅供语音回路选择的虚拟声卡列表（过滤蓝牙音箱/扬声器等物理输出，防止误选导致输入法收不到声音）。
+    static func virtualOutputDevices(includingSelectedUID selectedUID: String = "") -> [AudioDeviceInfo] {
+        outputDevices().filter { device in
+            device.isVirtualLoopbackDevice || (!selectedUID.isEmpty && device.uid == selectedUID)
+        }
+    }
+
+    static func inputDevices() -> [AudioDeviceInfo] {
+        enumerateDevices(scope: kAudioDevicePropertyScopeInput)
+    }
+
     static func physicalInputDevices() -> [AudioDeviceInfo] {
-        enumerateDevices(scope: kAudioDevicePropertyScopeInput).filter { device in
-            guard !device.isRecommendedVirtualDevice else { return false }
+        inputDevices().filter { device in
+            guard !device.isVirtualLoopbackDevice else { return false }
             let transport = transportType(for: device.id)
             return transport != kAudioDeviceTransportTypeVirtual &&
                 transport != kAudioDeviceTransportTypeAggregate &&
                 transport != kAudioDeviceTransportTypeContinuityCaptureWired &&
                 transport != kAudioDeviceTransportTypeContinuityCaptureWireless
         }
+    }
+
+    static func defaultInputDevice() -> AudioDeviceInfo? {
+        guard let defaultID = defaultDeviceID(selector: kAudioHardwarePropertyDefaultInputDevice) else {
+            return nil
+        }
+        return inputDevices().first(where: { $0.id == defaultID })
+    }
+
+    static func defaultOutputDevice() -> AudioDeviceInfo? {
+        guard let defaultID = defaultDeviceID(selector: kAudioHardwarePropertyDefaultOutputDevice) else {
+            return nil
+        }
+        return outputDevices().first(where: { $0.id == defaultID })
+    }
+
+    @discardableResult
+    static func setDefaultInputDevice(_ device: AudioDeviceInfo) -> OSStatus {
+        var address = AudioObjectPropertyAddress(
+            mSelector: kAudioHardwarePropertyDefaultInputDevice,
+            mScope: kAudioObjectPropertyScopeGlobal,
+            mElement: kAudioObjectPropertyElementMain
+        )
+        var deviceID = device.id
+        return AudioObjectSetPropertyData(
+            AudioObjectID(kAudioObjectSystemObject),
+            &address,
+            0,
+            nil,
+            UInt32(MemoryLayout<AudioDeviceID>.size),
+            &deviceID
+        )
     }
 
     static func defaultPhysicalInputDevice() -> AudioDeviceInfo? {
@@ -45,7 +98,9 @@ enum AudioDeviceCatalog {
     }
 
     static func preferredVirtualOutputDevice() -> AudioDeviceInfo? {
-        outputDevices().first(where: \.isRecommendedVirtualDevice)
+        let all = outputDevices()
+        return all.first(where: \.isRecommendedVirtualDevice)
+            ?? all.first(where: \.isVirtualLoopbackDevice)
     }
 
     /// 保证虚拟声卡（MiRemoteV 2ch / BlackHole 2ch）的输入输出通道未静音且音量为 100%。

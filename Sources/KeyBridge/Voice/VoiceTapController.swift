@@ -27,8 +27,8 @@ final class VoiceTapController {
     private var scheduledItems: [DispatchWorkItem] = []
 
     init(
-        startDelay: TimeInterval = 0.08,
-        tapDuration: TimeInterval = 0.11,
+        startDelay: TimeInterval = 0.15,
+        tapDuration: TimeInterval = 0.12,
         maxPreRollSamples: Int = 64_000,
         setTriggerPressed: @escaping (Bool) -> Bool,
         enqueueAudio: @escaping ([Int16]) -> Void,
