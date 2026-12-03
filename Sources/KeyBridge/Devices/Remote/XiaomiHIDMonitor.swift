@@ -252,7 +252,7 @@ final class XiaomiHIDMonitor {
             detachCallbacks(for: reg)
             IOHIDDeviceClose(reg.device, IOOptionBits(kIOHIDOptionsTypeNone))
         }
-        let allocated = current.compactMap { $0.buffer.map { ($0, $0.length) } }
+        let allocated = current.compactMap { reg in reg.buffer.map { ($0, reg.length) } }
         stateLock.lock()
         retiredBuffers.append(contentsOf: allocated)
         stateLock.unlock()
