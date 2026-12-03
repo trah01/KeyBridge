@@ -9,7 +9,7 @@ enum ATVVProtocol {
     static let getCapabilitiesV10 = Data([0x0A, 0x01, 0x00, 0x00, 0x03, 0x03])
 
     static func supportsAudio(sampleRate: Double) -> Bool {
-        sampleRate == 16_000
+        sampleRate == 16_000 || sampleRate == 8_000
     }
 
     static func microphoneOpen(version: UInt16, codec: UInt8) -> Data {
@@ -157,6 +157,23 @@ enum PCMPostprocessor {
         for i in 1..<(input.count - 1) {
             let smoothed = (Int(input[i - 1]) + 2 * Int(input[i]) + Int(input[i + 1])) >> 2
             output[i] = Int16(min(32_767, max(-32_768, smoothed)))
+        }
+        return output
+    }
+
+    static func upsample8kTo16k(_ input: [Int16]) -> [Int16] {
+        guard !input.isEmpty else { return [] }
+        var output: [Int16] = []
+        output.reserveCapacity(input.count * 2)
+        for index in input.indices {
+            let current = Int(input[index])
+            output.append(Int16(current))
+            if index + 1 < input.count {
+                let next = Int(input[index + 1])
+                output.append(Int16((current + next) / 2))
+            } else {
+                output.append(Int16(current))
+            }
         }
         return output
     }

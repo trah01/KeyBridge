@@ -62,28 +62,27 @@ final class MenuBarController: NSObject, NSMenuDelegate {
 
         let remotePrefix = L10n.tr("遥控器：", "Remote: ")
         let remoteTitle: String
-        if let battery = coordinator.remoteBatteryPercent, coordinator.remoteBLEState.isReady {
-            remoteTitle = "\(remotePrefix)\(coordinator.remoteBLEState.statusText) (\(battery)%)"
+        if let first = coordinator.connectedRemotes.first {
+            let names = coordinator.connectedRemotes.map(\.name).joined(separator: ", ")
+            let batterySuffix = (first.batteryPercent ?? coordinator.remoteBatteryPercent).map { " (\($0)%)" } ?? ""
+            remoteTitle = "\(remotePrefix)\(names)\(batterySuffix)"
+        } else if coordinator.remoteHIDReady {
+            remoteTitle = "\(remotePrefix)\(coordinator.remoteHIDStatus)"
         } else {
-            remoteTitle = "\(remotePrefix)\(coordinator.remoteBLEState.statusText)"
+            remoteTitle = "\(remotePrefix)\(L10n.tr("未连接", "Disconnected"))"
         }
         let remoteStatus = NSMenuItem(title: remoteTitle, action: nil, keyEquivalent: "")
         remoteStatus.isEnabled = false
         remoteStatus.image = NSImage(systemSymbolName: "av.remote", accessibilityDescription: nil)
         menu.addItem(remoteStatus)
 
-        let padText: String
-        if !coordinator.config.gamepad.enabled {
-            padText = L10n.tr("手柄：已停用", "Gamepad: Disabled")
-        } else if coordinator.connectedGamepads.isEmpty {
-            padText = L10n.tr("手柄：未连接", "Gamepad: Disconnected")
-        } else {
-            padText = L10n.tr("手柄：", "Gamepad: ") + coordinator.connectedGamepads.map(\.name).joined(separator: ", ")
+        if coordinator.shouldShowGamepadInUI {
+            let padText = L10n.tr("手柄：", "Gamepad: ") + coordinator.connectedGamepads.map(\.name).joined(separator: ", ")
+            let padStatus = NSMenuItem(title: padText, action: nil, keyEquivalent: "")
+            padStatus.isEnabled = false
+            padStatus.image = NSImage(systemSymbolName: "gamecontroller", accessibilityDescription: nil)
+            menu.addItem(padStatus)
         }
-        let padStatus = NSMenuItem(title: padText, action: nil, keyEquivalent: "")
-        padStatus.isEnabled = false
-        padStatus.image = NSImage(systemSymbolName: "gamecontroller", accessibilityDescription: nil)
-        menu.addItem(padStatus)
 
         let voiceStatus = NSMenuItem(
             title: L10n.tr("语音触发键：", "Voice Trigger: ") + coordinator.config.voice.triggerKey.shortLabel,

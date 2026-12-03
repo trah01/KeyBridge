@@ -15,12 +15,20 @@ struct ATVVCodecTests {
         #expect(ATVVProtocol.supportsAudio(sampleRate: caps?.sampleRate ?? 0))
     }
 
-    @Test("Rejects 8kHz-only capabilities")
+    @Test("Supports 8kHz capabilities and upsamples audio to 16kHz")
     func parse8kHzCapabilities() {
         let data = Data([0x0B, 0x01, 0x00, 0x01, 0x03, 0x00, 0x78])
         let caps = ATVVCapabilities.parse(data)
         #expect(caps?.sampleRate == 8_000)
-        #expect(!ATVVProtocol.supportsAudio(sampleRate: caps?.sampleRate ?? 0))
+        #expect(ATVVProtocol.supportsAudio(sampleRate: caps?.sampleRate ?? 0))
+        #expect(PCMPostprocessor.upsample8kTo16k([100, 200, 400]) == [100, 150, 200, 300, 400, 400])
+    }
+
+    @Test("Accepts both Xiaomi and Chromecast/G10 voice remotes in BLE candidate policy")
+    func bleCandidatePolicyAcceptsXiaomiAndChrome() {
+        #expect(RemoteBLECandidatePolicy.isAccepted(name: "Mi RC", advertisedName: nil, hasATVVService: false))
+        #expect(RemoteBLECandidatePolicy.isAccepted(name: "Chromecast Remote", advertisedName: nil, hasATVVService: true))
+        #expect(RemoteBLECandidatePolicy.isAccepted(name: "Remote G10", advertisedName: nil, hasATVVService: true))
     }
 
     @Test("ADPCM decodes high-nibble and low-nibble order differently")

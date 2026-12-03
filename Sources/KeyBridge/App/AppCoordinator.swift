@@ -15,6 +15,8 @@ final class AppCoordinator: ObservableObject {
     @Published var remoteHIDStatus: String = L10n.tr("未启动", "Stopped")
     @Published var remoteHIDReady: Bool = false
     @Published var activeRemoteButtons: Set<RemoteButton> = []
+    @Published var hidRemotes: [ConnectedRemoteInfo] = []
+    @Published var microRemotes: [ConnectedRemoteInfo] = []
 
     @Published var connectedGamepads: [GamepadDeviceInfo] = []
     @Published var activeGamepadControls: Set<GamepadControl> = []
@@ -33,19 +35,22 @@ final class AppCoordinator: ObservableObject {
     let settingsStore: SettingsStore
     let hudController = HUDWindowController()
     let updater = UpdateManager()
+    let keyListen = KeyListenController()
 
-    private let bleBridge = XiaomiBLEBridge()
-    private let hidMapper = HIDKeyMapper()
-    private let hidMonitor = XiaomiHIDMonitor()
+    let bleBridge = XiaomiBLEBridge()
+    let hidMapper = HIDKeyMapper()
+    let hidMonitor = XiaomiHIDMonitor()
     private let gamepadMonitor = GamepadMonitor()
     private let stickEngine = AnalogStickEngine()
     private let frontmostMonitor = FrontmostAppMonitor()
     private let actionExecutor = ActionExecutor()
-    private let voiceCoordinator = VoiceCoordinator()
+    let voiceCoordinator = VoiceCoordinator()
 
     private var permissionTimer: Timer?
     private var wakeObserver: NSObjectProtocol?
     private var updaterCancellable: AnyCancellable?
+    var lastEventRemoteLayout: RemoteLayoutPreset?
+    var touchSwipeRecognizer = RemoteTouchSwipeRecognizer()
 
     init(settingsStore: SettingsStore = SettingsStore()) {
         self.settingsStore = settingsStore
@@ -127,6 +132,7 @@ final class AppCoordinator: ObservableObject {
             NSWorkspace.shared.notificationCenter.removeObserver(wakeObserver)
             self.wakeObserver = nil
         }
+        setKeyListening(false)
         hudController.dismiss()
         actionExecutor.cancelAll()
         frontmostMonitor.stop()
@@ -157,6 +163,12 @@ final class AppCoordinator: ObservableObject {
         if oldConfig.voice != config.voice {
             voiceCoordinator.applySettings(config.voice)
         }
+        if oldConfig.remote != config.remote {
+            hidMonitor.setFallbackLayoutPreset(primaryRemoteLayout)
+            if oldConfig.remote.appleTouchpadMode != config.remote.appleTouchpadMode {
+                cancelActiveTouchSwipe()
+            }
+        }
         if oldConfig.remoteMappingEnabled != config.remoteMappingEnabled ||
             oldConfig.voice.triggerKey != config.voice.triggerKey ||
             oldConfig.voice.triggerStyle != config.voice.triggerStyle {
@@ -172,71 +184,35 @@ final class AppCoordinator: ObservableObject {
         }
     }
 
-    // MARK: - 方案管理与切换
+    // MARK: - 按键监听
 
-    func selectProfileManually(_ profileID: UUID, showHUD: Bool) {
-        guard config.profiles.contains(where: { $0.id == profileID }) else { return }
-        activeProfileID = profileID
-        activeProfileSource = .manual
-        mutateConfig { $0.activeManualProfileID = profileID }
-
-        if showHUD && config.switcher.showHUDOnManualSwitch {
-            hudController.show(
-                ProfileHUDPresentation(
-                    profiles: config.profiles,
-                    selectedProfileID: profileID,
-                    source: .manual,
-                    isCompactToast: false
-                ),
-                duration: config.switcher.hudDismissSeconds
-            )
+    func setKeyListening(_ enabled: Bool) {
+        guard enabled != keyListen.isListening else { return }
+        cancelActiveTouchSwipe()
+        if enabled {
+            keyListen.setListening(true)
+            gamepadMonitor.setForceListenEnabled(true)
+            actionExecutor.cancelAll()
+            stickEngine.updateLeftStick(x: 0, y: 0)
+            stickEngine.updateRightStick(x: 0, y: 0)
+            hudController.dismiss()
+        } else {
+            gamepadMonitor.setForceListenEnabled(false)
+            keyListen.setListening(false)
+        }
+        if !config.remoteMappingEnabled {
+            applyRemoteHIDPipeline()
         }
     }
 
-    func cycleNextProfile() {
-        guard let nextID = ProfileResolver.nextProfileID(after: activeProfileID, in: config.profiles) else { return }
-        selectProfileManually(nextID, showHUD: true)
-    }
-
-    func cyclePreviousProfile() {
-        guard let prevID = ProfileResolver.previousProfileID(before: activeProfileID, in: config.profiles) else { return }
-        selectProfileManually(prevID, showHUD: true)
-    }
-
-    func addProfile(name: String, iconName: String, boundApps: [AppBinding]) -> MappingProfile {
-        let fallbackName = L10n.tr("新建方案", "New Profile")
-        let created = MappingProfile(
-            name: name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? fallbackName : name,
-            iconName: iconName,
-            isDefault: false,
-            boundApps: boundApps
-        )
-        mutateConfig { $0.profiles.append(created) }
-        return created
-    }
-
-    func updateProfile(_ updated: MappingProfile) {
-        mutateConfig { cfg in
-            guard let idx = cfg.profiles.firstIndex(where: { $0.id == updated.id }) else { return }
-            cfg.profiles[idx] = updated
-        }
-    }
-
-    func deleteProfile(id: UUID) {
-        mutateConfig { cfg in
-            guard cfg.profiles.count > 1,
-                  let idx = cfg.profiles.firstIndex(where: { $0.id == id }),
-                  !cfg.profiles[idx].isDefault
-            else { return }
-            cfg.profiles.remove(at: idx)
-            if cfg.activeManualProfileID == id {
-                cfg.activeManualProfileID = ProfileResolver.defaultProfile(in: cfg)?.id ?? cfg.profiles[0].id
+    func handleControlEvent(_ control: InputControl, phase: ButtonPressPhase) {
+        if keyListen.isListening {
+            if phase == .press {
+                keyListen.recordControlPress(control)
             }
+            return
         }
-        if activeProfileID == id {
-            activeProfileID = config.activeManualProfileID
-            activeProfileSource = .manual
-        }
+        actionExecutor.handle(control: control, phase: phase)
     }
 
     // MARK: - 设备与语音操作
@@ -284,31 +260,59 @@ final class AppCoordinator: ObservableObject {
             self?.remoteHIDStatus = text
             self?.remoteHIDReady = ready
         }
-        hidMonitor.onActiveButtonsChanged = { [weak self] buttons in
-            self?.activeRemoteButtons = buttons
+        hidMonitor.onConnectedRemotesChanged = { [weak self] remotes in
+            self?.hidRemotes = remotes
+        }
+        hidMonitor.onActiveButtonsChanged = { [weak self] hidButtons in
+            guard let self else { return }
+            let activeSwipes = self.activeRemoteButtons.filter(\.isTouchSwipe)
+            self.activeRemoteButtons = hidButtons.union(activeSwipes)
         }
         hidMonitor.onVoiceKeyPressed = { [weak self] in
-            guard let self, !self.bleBridge.state.isReady else { return }
+            guard let self else { return }
+            if self.keyListen.isListening {
+                self.keyListen.recordVoiceKeyPress()
+                return
+            }
+            guard !self.bleBridge.state.isReady else { return }
             self.hudController.showVoiceDisconnected()
         }
-        hidMonitor.onButtonEvent = { [weak self] button, phase in
-            self?.actionExecutor.handle(control: .remote(button), phase: phase)
+        hidMonitor.onButtonEvent = { [weak self] button, phase, sourcePreset in
+            guard let self else { return }
+            if let sourcePreset {
+                self.lastEventRemoteLayout = sourcePreset
+            }
+            if phase == .press && !button.isTouchSwipe {
+                self.cancelActiveTouchSwipe()
+            }
+            self.handleControlEvent(.remote(button), phase: phase)
         }
 
         gamepadMonitor.onDevicesChanged = { [weak self] devices in
             self?.connectedGamepads = devices
         }
+        gamepadMonitor.onMicroRemotesChanged = { [weak self] remotes in
+            self?.microRemotes = remotes
+        }
+        gamepadMonitor.onMicroRemoteButtonEvent = { [weak self] button, phase in
+            self?.handleMicroRemoteButtonEvent(button, phase: phase)
+        }
+        gamepadMonitor.onMicroRemoteTouchMoved = { [weak self] x, y, isClicking in
+            self?.handleMicroRemoteTouchMoved(x: x, y: y, isClicking: isClicking)
+        }
         gamepadMonitor.onActiveControlsChanged = { [weak self] controls in
             self?.activeGamepadControls = controls
         }
         gamepadMonitor.onControlEvent = { [weak self] control, phase in
-            self?.actionExecutor.handle(control: .gamepad(control), phase: phase)
+            self?.handleControlEvent(.gamepad(control), phase: phase)
         }
         gamepadMonitor.onLeftStickMoved = { [weak self] x, y in
-            self?.stickEngine.updateLeftStick(x: x, y: y)
+            guard let self, !self.keyListen.isListening else { return }
+            self.stickEngine.updateLeftStick(x: x, y: y)
         }
         gamepadMonitor.onRightStickMoved = { [weak self] x, y in
-            self?.stickEngine.updateRightStick(x: x, y: y)
+            guard let self, !self.keyListen.isListening else { return }
+            self.stickEngine.updateRightStick(x: x, y: y)
         }
 
         frontmostMonitor.onFrontmostAppChanged = { [weak self] info in
@@ -338,7 +342,13 @@ final class AppCoordinator: ObservableObject {
             guard let self else { return ButtonGestureBinding() }
             switch control {
             case .remote(let btn):
-                return ProfileResolver.resolveRemoteBinding(button: btn, activeProfileID: self.activeProfileID, in: self.config).binding
+                let layout = self.lastEventRemoteLayout ?? self.primaryRemoteLayout
+                return ProfileResolver.resolveRemoteBinding(
+                    button: btn,
+                    layout: layout,
+                    activeProfileID: self.activeProfileID,
+                    in: self.config
+                ).binding
             case .gamepad(let pad):
                 return ProfileResolver.resolveGamepadBinding(control: pad, activeProfileID: self.activeProfileID, in: self.config).binding
             }
@@ -354,10 +364,12 @@ final class AppCoordinator: ObservableObject {
             guard let self, self.hudController.isInteractiveSwitcherVisible else { return false }
             guard phase == .press else { return true }
             switch control {
-            case .remote(.right), .remote(.down), .gamepad(.dpadRight), .gamepad(.dpadDown):
+            case .remote(.right), .remote(.down), .remote(.swipeRight), .remote(.swipeDown),
+                 .gamepad(.dpadRight), .gamepad(.dpadDown):
                 self.cycleNextProfile()
                 return true
-            case .remote(.left), .remote(.up), .gamepad(.dpadLeft), .gamepad(.dpadUp):
+            case .remote(.left), .remote(.up), .remote(.swipeLeft), .remote(.swipeUp),
+                 .gamepad(.dpadLeft), .gamepad(.dpadUp):
                 self.cyclePreviousProfile()
                 return true
             case .remote(.ok), .remote(.back), .gamepad(.buttonA), .gamepad(.buttonB):
@@ -366,27 +378,6 @@ final class AppCoordinator: ObservableObject {
             default:
                 return false
             }
-        }
-    }
-
-    private func applyRemoteHIDPipeline() {
-        let neutralizeVoice = voiceCoordinator.shouldNeutralizeRemoteVoiceF5
-        let neutralizeOrdinary = config.remoteMappingEnabled && permissions.inputMonitoring && permissions.accessibility
-        _ = hidMapper.apply(neutralizeVoiceKey: neutralizeVoice, neutralizeOrdinaryKeys: neutralizeOrdinary)
-        if config.remoteMappingEnabled {
-            if permissions.inputMonitoring && permissions.accessibility {
-                hidMonitor.start()
-            } else {
-                hidMonitor.stop()
-                remoteHIDReady = false
-                remoteHIDStatus = !permissions.inputMonitoring
-                    ? L10n.tr("需要「输入监控」权限", "Input Monitoring required")
-                    : L10n.tr("需要「辅助功能」权限", "Accessibility required")
-            }
-        } else {
-            hidMonitor.stop()
-            remoteHIDReady = false
-            remoteHIDStatus = L10n.tr("按键映射已关闭", "Mapping disabled")
         }
     }
 
@@ -419,32 +410,5 @@ final class AppCoordinator: ObservableObject {
             self?.applyRemoteHIDPipeline()
             self?.bleBridge.reconnectNow()
         }
-    }
-}
-
-extension AppCoordinator: XiaomiBLEBridgeDelegate {
-    nonisolated func bleBridge(_ bridge: XiaomiBLEBridge, didUpdateState state: RemoteConnectionState) {
-        Task { @MainActor [weak self] in
-            guard let self else { return }
-            self.remoteBLEState = state
-            if case .ready(_, let id) = state {
-                if self.config.rememberedRemotePeripheralUUID != id.uuidString {
-                    self.mutateConfig { $0.rememberedRemotePeripheralUUID = id.uuidString }
-                }
-                self.applyRemoteHIDPipeline()
-            }
-        }
-    }
-    nonisolated func bleBridge(_ bridge: XiaomiBLEBridge, didUpdateBattery level: Int?) {
-        Task { @MainActor [weak self] in self?.remoteBatteryPercent = level }
-    }
-    nonisolated func bleBridgeDidStartVoice(_ bridge: XiaomiBLEBridge) {
-        Task { @MainActor [weak self] in self?.voiceCoordinator.remoteVoiceDidStart() }
-    }
-    nonisolated func bleBridgeDidStopVoice(_ bridge: XiaomiBLEBridge) {
-        Task { @MainActor [weak self] in self?.voiceCoordinator.remoteVoiceDidStop() }
-    }
-    nonisolated func bleBridge(_ bridge: XiaomiBLEBridge, didDecodePCM samples: [Int16]) {
-        Task { @MainActor [weak self] in self?.voiceCoordinator.remoteVoiceDidReceivePCM(samples) }
     }
 }

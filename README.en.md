@@ -12,18 +12,22 @@ Native macOS multi-profile remote & gamepad mapper and full-modifier voice input
 
 1. **Multi-Profile Mapping & Floating Switcher HUD**
    - Responsive multi-row profile grid supporting creation, editing, and deletion of profiles; child profiles inherit base bindings from the Default profile unless overridden per button.
+   - **Device-Driven Home Key Assignments**: Automatically detects connected remote models and layouts (Apple Siri Remote 1st Gen Touch Surface without D-Pad vs. 2nd/3rd Gen Clickpad Ring, Chrome / Chromecast Voice Remote, Xiaomi RC001/RC003), with manual layout selection when a model cannot be identified automatically. The active layout directly drives available shortcut groups and stores its own independent global switch key; game controllers remain optional and appear only when connected.
+   - **Apple Touchpad Gestures**: Supports 4-way swipe actions and continuous smooth page scrolling on Siri Remote touch surfaces via standard `GameController` relative touch tracking.
    - Dedicated global switch button on remotes or gamepads brings up a centered, non-activating vertical HUD switcher supporting repeated presses, D-Pad selection, and auto-dismiss.
    - Automatic frontmost-app switching: bind one or more macOS applications to a profile to activate it automatically when focusing those apps and restore the default profile when leaving.
    - Single-click, double-click, long-press, and hold-to-repeat gestures per control, supporting custom recorded shortcuts, system/window/media/mouse presets, app launching, profile switching, and voice input triggering.
 
 2. **Voice Input Bridge & Full Modifier Monitoring**
-   - Real-time Xiaomi Bluetooth Voice Remote (RC001 / RC003) BLE ATVV 16 kHz IMA-ADPCM decoding streamed directly into a virtual audio device (`MiRemoteV 2ch` or `BlackHole 2ch`) without altering macOS default audio input/output devices.
+   - Real-time Xiaomi (RC001 / RC003) and Chrome / Chromecast BLE ATVV 16 kHz / 8 kHz IMA-ADPCM decoding (with automatic 8 kHz to 16 kHz upsampling) streamed directly into a virtual audio device (`MiRemoteV 2ch` or `BlackHole 2ch`) without altering macOS default audio input/output devices; Siri / Assistant buttons on Apple or Chrome remotes can also trigger Mac mic voice input directly.
    - Full coverage across all 9 standalone hardware modifiers (`Fn`, `Left/Right Command`, `Left/Right Option`, `Left/Right Control`, `Left/Right Shift`), multi-modifier chords (such as `L⌃ + L⇧`), and arbitrary custom shortcuts.
    - Supports both **Hold to Talk** and **Tap to Toggle (Typeless)** modes, plus physical Mac microphone passthrough and gamepad-triggered voice capture.
 
-3. **Unified Remote & Gamepad Support**
+3. **Multi-Remote & Optional Gamepad Support**
+   - **Apple Siri Remote**: Supports 1st Gen Touch Surface remotes (without physical D-Pad buttons) and 2nd/3rd Gen Clickpad Ring remotes (with D-Pad ring, select, back, TV/Home, play/pause, Siri, mute, and volume), auto-matching layout by hardware ID.
+   - **Chrome / Chromecast Voice Remote**: Supports D-Pad, select, back, home, Google Assistant, YouTube, Netflix, input source, power, mute, volume, and BLE ATVV voice streaming.
    - **Xiaomi Voice Remote (RC001 / RC003)**: BLE voice channel + raw IOHID reports with macOS 27 dual-callback deduplication and clean exit keymap restoration.
-   - **Game Controllers**: Background monitoring via Apple's native `GameController` framework for Xbox (Series / One / Elite), PS5 DualSense (including touchpad click), PS4 DualShock, and standard Bluetooth/USB gamepads, with left-stick mouse pointer control and right-stick smooth pixel scrolling in a single collapsible card.
+   - **Game Controllers (Optional)**: Background monitoring via Apple's native `GameController` framework for Xbox (Series / One / Elite), PS5 DualSense (including touchpad click), PS4 DualShock, and standard Bluetooth/USB gamepads—hidden by default until a controller connects, with left-stick mouse pointer control and right-stick smooth pixel scrolling.
 
 4. **Appearance, Bilingual UI & GitHub Releases Auto-Update**
    - Instant switching between **System**, **Light**, and **Dark** themes; both left-click and right-click on the menu bar icon open the native status & profile menu.
@@ -36,8 +40,8 @@ Native macOS multi-profile remote & gamepad mapper and full-modifier voice input
 - **Toolchain**: Swift 6.0+ (Xcode Command Line Tools, when building from source)
 - **Virtual Audio Driver (required for voice bridging)**: Install `MiRemoteV 2ch` or `BlackHole 2ch` and select it as the microphone input inside your dictation app (e.g., Typeless, Doubao, WeChat Input).
 - **macOS Permissions**:
-  - **Bluetooth**: Connect to the Xiaomi BLE voice stream.
-  - **Input Monitoring**: Read raw remote HID reports and monitor physical modifier keys.
+  - **Bluetooth**: Connect Bluetooth voice remotes and BLE voice streams.
+  - **Input Monitoring**: Read remote HID reports/events and monitor physical modifier keys.
   - **Accessibility**: Synthesize custom keyboard shortcuts, modifier chords, and mouse/scroll events.
   - **Microphone (optional)**: Needed only when Mac microphone passthrough or gamepad voice capture is enabled.
 - **Limitations**: Builds use a stable ad-hoc designated requirement (`cn.trah.KeyBridge`) so macOS TCC permissions persist across updates. When launching an unnotarized Release archive for the first time, allow it in **System Settings → Privacy & Security** or run `xattr -dr com.apple.quarantine /Applications/KeyBridge.app`.
@@ -66,6 +70,12 @@ open dist/KeyBridge.app
 Build artifacts are generated in `dist/`:
 - `dist/KeyBridge.app`: Signed macOS application bundle
 - `dist/KeyBridge-macos-<arch>.zip`: Release archive ready to upload to GitHub Releases for in-app updates
+
+### Option 3: Automated GitHub Actions CI & Releases
+
+The repository includes [CI](.github/workflows/ci.yml) and [Release](.github/workflows/release.yml) workflows:
+- Pushes and pull requests to `main` automatically run `swift test --parallel` and verify `arm64` / `x86_64` packaging and signing.
+- Pushing a version tag (e.g. `git tag v1.1.0 && git push origin v1.1.0`) or manually dispatching the `Release` workflow builds and publishes a GitHub Release containing `KeyBridge-macos-arm64.zip`, `KeyBridge-macos-x86_64.zip`, and `SHA256SUMS.txt`.
 
 ## Configuration & Logs
 

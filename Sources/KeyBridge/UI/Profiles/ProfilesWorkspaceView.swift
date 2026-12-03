@@ -3,10 +3,10 @@ import SwiftUI
 
 struct ProfilesWorkspaceView: View {
     @ObservedObject var coordinator: AppCoordinator
+    @ObservedObject var keyListen: KeyListenController
 
-    @AppStorage("profiles.switcherSettingsExpanded") private var switcherSettingsExpanded = true
     @State private var editingProfileID: UUID
-    @State private var controllerKind: ControllerKind = .remote
+    @State private var selectedSurface: ActiveDeviceSurface
     @State private var showCreateSheet = false
     @State private var showEditSheet = false
     @State private var editingControl: EditingControlTarget?
@@ -14,7 +14,12 @@ struct ProfilesWorkspaceView: View {
 
     init(coordinator: AppCoordinator) {
         self.coordinator = coordinator
+        self.keyListen = coordinator.keyListen
         _editingProfileID = State(initialValue: coordinator.activeProfileID)
+        _selectedSurface = State(
+            initialValue: coordinator.availableDeviceSurfaces.first
+                ?? .remote(coordinator.primaryRemoteLayout)
+        )
     }
 
     private var selectedProfile: MappingProfile {
@@ -22,10 +27,32 @@ struct ProfilesWorkspaceView: View {
             ?? coordinator.activeProfile
     }
 
+    private var hasActiveSheet: Bool {
+        showCreateSheet || showEditSheet || editingControl != nil
+    }
+
     var body: some View {
         VStack(spacing: 0) {
             CompactToolbarHeader(title: L10n.tr("按键方案", "Profiles")) {
                 HStack(spacing: 8) {
+                    Button {
+                        coordinator.setKeyListening(!keyListen.isListening)
+                    } label: {
+                        if keyListen.isListening {
+                            HStack(spacing: 6) {
+                                StatusDot(state: .active)
+                                Text(L10n.tr("监听中", "Listening"))
+                            }
+                        } else {
+                            Label(L10n.tr("按键监听", "Identify Key"), systemImage: "dot.radiowaves.left.and.right")
+                        }
+                    }
+                    .buttonStyle(CleanButtonStyle(variant: keyListen.isListening ? .tinted : .secondary))
+                    .help(L10n.tr(
+                        "开启后按下遥控器或手柄按键，将自动定位并闪烁高亮对应绑定行",
+                        "Press any remote or gamepad button to locate and flash its binding row"
+                    ))
+
                     Button {
                         coordinator.cycleNextProfile()
                     } label: {
@@ -42,22 +69,79 @@ struct ProfilesWorkspaceView: View {
                 }
             }
 
-            ScrollView {
-                VStack(alignment: .leading, spacing: DesignTokens.spacingLG) {
-                    profileGridSection
-                    switcherControlCard
-                    ProfileMappingGroupsView(
-                        coordinator: coordinator,
-                        selectedProfile: selectedProfile,
-                        controllerKind: $controllerKind
-                    ) { target in
-                        editingControl = target
+            if keyListen.isListening {
+                KeyListenBarView(
+                    session: keyListen.session,
+                    selectedSurface: selectedSurface,
+                    gamepadStyle: coordinator.preferredGamepadStyle,
+                    remoteHIDReady: coordinator.remoteHIDReady,
+                    hasConnectedRemote: coordinator.hasAnyConnectedRemote,
+                    remoteHIDStatus: coordinator.remoteHIDStatus,
+                    hasActiveSheet: hasActiveSheet
+                ) {
+                    coordinator.setKeyListening(false)
+                }
+            }
+
+            ScrollViewReader { scrollProxy in
+                ScrollView {
+                    VStack(alignment: .leading, spacing: DesignTokens.spacingLG) {
+                        profileGridSection
+                        ProfileSwitcherSettingsCard(
+                            coordinator: coordinator,
+                            activeRemoteLayout: selectedSurface.remotePreset ?? coordinator.primaryRemoteLayout
+                        )
+                        ProfileMappingGroupsView(
+                            coordinator: coordinator,
+                            keyListen: keyListen,
+                            selectedProfile: selectedProfile,
+                            selectedSurface: $selectedSurface
+                        ) { target in
+                            editingControl = target
+                        }
+                    }
+                    .padding(DesignTokens.spacingLG)
+                }
+                .onChange(of: keyListen.session.eventSequence) { _, _ in
+                    guard keyListen.isListening,
+                          !hasActiveSheet,
+                          case .control(let control) = keyListen.session.detectedTarget
+                    else { return }
+
+                    let touchpadMode = coordinator.config.remote.appleTouchpadMode
+                    switch control {
+                    case .remote(let button):
+                        if selectedSurface.remotePreset?.supports(button, appleTouchpadMode: touchpadMode) != true {
+                            if let matching = coordinator.availableDeviceSurfaces.first(where: {
+                                $0.remotePreset?.supports(button, appleTouchpadMode: touchpadMode) == true
+                            }) {
+                                selectedSurface = matching
+                            } else if let firstRemote = coordinator.availableDeviceSurfaces.first(where: { $0.kind == .remote }) {
+                                selectedSurface = firstRemote
+                            }
+                        }
+                    case .gamepad:
+                        if coordinator.availableDeviceSurfaces.contains(.gamepad) {
+                            selectedSurface = .gamepad
+                        }
+                    }
+                    DispatchQueue.main.async {
+                        withAnimation(.easeInOut(duration: 0.22)) {
+                            scrollProxy.scrollTo(control.rowID, anchor: .center)
+                        }
                     }
                 }
-                .padding(DesignTokens.spacingLG)
             }
         }
         .background(DesignTokens.windowBackground)
+        .onDisappear {
+            coordinator.setKeyListening(false)
+        }
+        .onChange(of: coordinator.availableDeviceSurfaces) { _, surfaces in
+            if !surfaces.contains(selectedSurface), let first = surfaces.first {
+                selectedSurface = first
+            }
+        }
         .onChange(of: coordinator.activeProfileID) { _, newID in
             if !coordinator.config.profiles.contains(where: { $0.id == editingProfileID }) {
                 editingProfileID = newID
@@ -242,115 +326,7 @@ struct ProfilesWorkspaceView: View {
         }
     }
 
-    // MARK: - 方案切换与自动识别
-
-    private var switcherControlCard: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Button {
-                switcherSettingsExpanded.toggle()
-            } label: {
-                HStack {
-                    Text(L10n.tr("方案切换与自动识别", "Profile Switching & App Detection"))
-                    Spacer()
-                    Image(systemName: switcherSettingsExpanded ? "chevron.down" : "chevron.right")
-                        .accessibilityHidden(true)
-                }
-                .font(DesignTokens.fontSectionTitle)
-                .foregroundStyle(DesignTokens.textSecondary)
-                .padding(.horizontal, 2)
-                .frame(minHeight: 28)
-                .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .accessibilityValue(Text(switcherSettingsExpanded
-                ? L10n.tr("已展开", "Expanded")
-                : L10n.tr("已收起", "Collapsed")))
-
-            if switcherSettingsExpanded {
-                switcherSettings
-            }
-        }
-    }
-
-    private var switcherSettings: some View {
-        InsetGroupCard {
-            SettingRow(
-                icon: "macwindow.on.rectangle",
-                title: L10n.tr("前台应用自动切换方案", "Auto-Switch by Frontmost App"),
-                subtitle: L10n.tr(
-                    "切换到已绑定的软件时自动激活对应方案，切出后恢复默认",
-                    "Automatically activates bound app profile and restores default when leaving"
-                )
-            ) {
-                Toggle("", isOn: Binding(
-                    get: { coordinator.config.switcher.autoSwitchByFrontmostApp },
-                    set: { value in coordinator.mutateConfig { $0.switcher.autoSwitchByFrontmostApp = value } }
-                ))
-                .labelsHidden()
-                .toggleStyle(.switch)
-                .controlSize(.small)
-            }
-
-            HairlineDivider()
-
-            SettingRow(
-                icon: "rectangle.stack",
-                title: L10n.tr("切换方案时显示悬浮可视窗口", "Show Floating Switcher HUD"),
-                subtitle: L10n.tr(
-                    "屏幕中央弹出输入法风格的方案列表，连按继续循环切换",
-                    "Displays an input-source style centered HUD when cycling profiles"
-                )
-            ) {
-                Toggle("", isOn: Binding(
-                    get: { coordinator.config.switcher.showHUDOnManualSwitch },
-                    set: { value in coordinator.mutateConfig { $0.switcher.showHUDOnManualSwitch = value } }
-                ))
-                .labelsHidden()
-                .toggleStyle(.switch)
-                .controlSize(.small)
-            }
-
-            HairlineDivider()
-
-            SettingRow(
-                icon: "av.remote",
-                title: L10n.tr("遥控器全局切方案键", "Global Remote Switch Button"),
-                subtitle: L10n.tr("跨所有方案固定保留此按钮用于循环切换方案", "Reserved across all profiles to cycle profiles")
-            ) {
-                Picker("", selection: Binding<RemoteButton?>(
-                    get: { coordinator.config.switcher.globalRemoteSwitchButton },
-                    set: { value in coordinator.mutateConfig { $0.switcher.globalRemoteSwitchButton = value } }
-                )) {
-                    Text(L10n.tr("按方案各自配置", "Per-Profile")).tag(RemoteButton?.none)
-                    ForEach(RemoteButton.allCases) { btn in
-                        Text(btn.displayName).tag(Optional(btn))
-                    }
-                }
-                .labelsHidden()
-                .frame(width: 156)
-            }
-
-            HairlineDivider()
-
-            SettingRow(
-                icon: "gamecontroller",
-                title: L10n.tr("手柄全局切方案键", "Global Gamepad Switch Button"),
-                subtitle: L10n.tr("在 Xbox / PS5 手柄上固定用于循环切换方案", "Reserved on Xbox / PS5 controllers to cycle profiles")
-            ) {
-                Picker("", selection: Binding<GamepadControl?>(
-                    get: { coordinator.config.switcher.globalGamepadSwitchControl },
-                    set: { value in coordinator.mutateConfig { $0.switcher.globalGamepadSwitchControl = value } }
-                )) {
-                    Text(L10n.tr("按方案各自配置", "Per-Profile")).tag(GamepadControl?.none)
-                    ForEach(GamepadControl.allCases.filter { !$0.isAnalogDirection }) { ctl in
-                        Text(ctl.displayName(style: coordinator.preferredGamepadStyle)).tag(Optional(ctl))
-                    }
-                }
-                .labelsHidden()
-                .frame(width: 156)
-            }
-        }
-    }
+    // MARK: - 辅助方法
 
     private func appIcon(for app: AppBinding) -> Image {
         if let path = app.applicationPath {

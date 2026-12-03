@@ -7,17 +7,15 @@ struct EditingControlTarget: Identifiable {
     let resolved: ResolvedBinding
 }
 
-/// 遥控器与手柄的分组按键映射列表（支持中英双语切换、内嵌细分割线分组行 + 微立体键帽标签）。
+/// 遥控器与手柄的分组按键映射列表（根据已连接/所选设备布局动态渲染按键分组）。
 struct ProfileMappingGroupsView: View {
     @ObservedObject var coordinator: AppCoordinator
+    @ObservedObject var keyListen: KeyListenController
     let selectedProfile: MappingProfile
-    @Binding var controllerKind: ControllerKind
+    @Binding var selectedSurface: ActiveDeviceSurface
     let onSelectControl: (EditingControlTarget) -> Void
 
     @State private var hoveredRowKey: String?
-
-    private static let remoteNavigationGroup: [RemoteButton] = [.up, .down, .left, .right, .ok, .back]
-    private static let remoteSystemGroup: [RemoteButton] = [.home, .menu, .tv, .power, .volumeUp, .volumeDown]
 
     var body: some View {
         VStack(alignment: .leading, spacing: DesignTokens.spacingMD) {
@@ -33,27 +31,24 @@ struct ProfileMappingGroupsView: View {
                 }
 
                 Spacer(minLength: 8)
-
-                Picker("", selection: $controllerKind) {
-                    ForEach(ControllerKind.allCases) { kind in
-                        Text(kind.displayName).tag(kind)
-                    }
-                }
-                .pickerStyle(.segmented)
-                .frame(width: 184)
             }
             .padding(.horizontal, 2)
 
-            if controllerKind == .remote {
-                remoteMappingGroup(
-                    title: L10n.tr("方向与核心操作", "Navigation & Primary"),
-                    buttons: Self.remoteNavigationGroup
-                )
-                remoteMappingGroup(
-                    title: L10n.tr("主页、系统与音量", "Home, System & Volume"),
-                    buttons: Self.remoteSystemGroup
-                )
-            } else {
+            DeviceLayoutSelectorBar(
+                coordinator: coordinator,
+                selectedSurface: $selectedSurface
+            )
+
+            switch selectedSurface {
+            case .remote(let layout):
+                ForEach(layout.groups(appleTouchpadMode: coordinator.config.remote.appleTouchpadMode)) { group in
+                    remoteMappingGroup(
+                        title: group.title,
+                        buttons: group.buttons,
+                        layout: layout
+                    )
+                }
+            case .gamepad:
                 ForEach(GamepadControlGroup.allCases) { group in
                     let controls = GamepadControl.allCases.filter { $0.group == group }
                     gamepadMappingGroup(title: group.displayName, controls: controls)
@@ -62,30 +57,39 @@ struct ProfileMappingGroupsView: View {
         }
     }
 
-    private func remoteMappingGroup(title: String, buttons: [RemoteButton]) -> some View {
+    private func remoteMappingGroup(
+        title: String,
+        buttons: [RemoteButton],
+        layout: RemoteLayoutPreset
+    ) -> some View {
         InsetGroupCard(title: title) {
             ForEach(Array(buttons.enumerated()), id: \.element.id) { idx, button in
+                let input = InputControl.remote(button)
                 let resolved = ProfileResolver.resolveRemoteBinding(
                     button: button,
+                    layout: layout,
                     activeProfileID: selectedProfile.id,
                     in: coordinator.config
                 )
+                let buttonTitle = button.displayName(in: layout)
                 mappingRow(
-                    rowKey: "r_\(button.id)",
+                    rowKey: input.rowID,
                     icon: button.systemImage,
-                    title: button.displayName,
+                    title: buttonTitle,
                     resolved: resolved,
-                    isGlobalSwitch: coordinator.config.switcher.globalRemoteSwitchButton == button,
-                    isPressed: coordinator.activeRemoteButtons.contains(button)
+                    isGlobalSwitch: coordinator.config.switcher.globalSwitchButton(for: layout) == button,
+                    isPressed: coordinator.activeRemoteButtons.contains(button),
+                    highlight: keyListen.highlightIntensity(for: input)
                 ) {
                     onSelectControl(
                         EditingControlTarget(
-                            control: .remote(button),
-                            title: L10n.tr("遥控器 · \(button.displayName)", "Remote · \(button.displayName)"),
+                            control: input,
+                            title: L10n.tr("遥控器 · \(buttonTitle)", "Remote · \(buttonTitle)"),
                             resolved: resolved
                         )
                     )
                 }
+                .id(input.rowID)
                 if idx < buttons.count - 1 {
                     HairlineDivider(leadingInset: 54)
                 }
@@ -96,6 +100,7 @@ struct ProfileMappingGroupsView: View {
     private func gamepadMappingGroup(title: String, controls: [GamepadControl]) -> some View {
         InsetGroupCard(title: title) {
             ForEach(Array(controls.enumerated()), id: \.element.id) { idx, control in
+                let input = InputControl.gamepad(control)
                 let resolved = ProfileResolver.resolveGamepadBinding(
                     control: control,
                     activeProfileID: selectedProfile.id,
@@ -103,21 +108,23 @@ struct ProfileMappingGroupsView: View {
                 )
                 let name = control.displayName(style: coordinator.preferredGamepadStyle)
                 mappingRow(
-                    rowKey: "g_\(control.id)",
+                    rowKey: input.rowID,
                     icon: control.isAnalogDirection ? "circle.grid.cross" : "gamecontroller",
                     title: name,
                     resolved: resolved,
                     isGlobalSwitch: coordinator.config.switcher.globalGamepadSwitchControl == control,
-                    isPressed: coordinator.activeGamepadControls.contains(control)
+                    isPressed: coordinator.activeGamepadControls.contains(control),
+                    highlight: keyListen.highlightIntensity(for: input)
                 ) {
                     onSelectControl(
                         EditingControlTarget(
-                            control: .gamepad(control),
+                            control: input,
                             title: L10n.tr("手柄 · \(name)", "Gamepad · \(name)"),
                             resolved: resolved
                         )
                     )
                 }
+                .id(input.rowID)
                 if idx < controls.count - 1 {
                     HairlineDivider(leadingInset: 54)
                 }
@@ -132,22 +139,34 @@ struct ProfileMappingGroupsView: View {
         resolved: ResolvedBinding,
         isGlobalSwitch: Bool,
         isPressed: Bool,
+        highlight: KeyHighlightIntensity,
         onEdit: @escaping () -> Void
     ) -> some View {
         let isHovered = hoveredRowKey == rowKey && !isGlobalSwitch
+        let isHighlighted = highlight != .none
+        let isFlashPeak = highlight == .flashOn
+        let dimmedOpacity: Double = (isGlobalSwitch && !isHighlighted) ? 0.55 : 1.0
+
         return Button {
             if !isGlobalSwitch { onEdit() }
         } label: {
             HStack(spacing: 12) {
-                IconBadgeTile(systemImage: icon, highlighted: isPressed, size: 28)
+                IconBadgeTile(
+                    systemImage: icon,
+                    highlighted: isFlashPeak || highlight == .settled || isPressed,
+                    size: 28
+                )
+                .opacity(dimmedOpacity)
 
                 Text(title)
-                    .font(DesignTokens.fontBodyMedium)
-                    .foregroundStyle(DesignTokens.textPrimary)
+                    .font(.system(size: 13, weight: (isFlashPeak || highlight == .settled) ? .semibold : .medium))
+                    .foregroundStyle(isFlashPeak ? DesignTokens.accent : DesignTokens.textPrimary)
                     .frame(width: 148, alignment: .leading)
+                    .opacity(dimmedOpacity)
 
                 if isGlobalSwitch {
                     KeyCapBadge(text: L10n.tr("全局方案切换键", "Global Switch Key"), emphasized: true)
+                        .opacity(dimmedOpacity)
                 } else {
                     HStack(spacing: 6) {
                         KeyCapBadge(
@@ -168,6 +187,20 @@ struct ProfileMappingGroupsView: View {
 
                 Spacer(minLength: 8)
 
+                if isHighlighted {
+                    HStack(spacing: 5) {
+                        StatusDot(state: .active)
+                        Text(L10n.tr("当前按键", "Matched"))
+                            .font(.system(size: 11, weight: .semibold))
+                            .foregroundStyle(DesignTokens.accent)
+                    }
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 3)
+                    .background(isFlashPeak ? DesignTokens.cardBackground : DesignTokens.accentSurface)
+                    .clipShape(Capsule())
+                    .overlay(Capsule().strokeBorder(DesignTokens.accentBorder, lineWidth: 1))
+                }
+
                 if resolved.isInherited && !isGlobalSwitch {
                     Text(L10n.tr("继承默认", "Inherited"))
                         .font(DesignTokens.fontCaption)
@@ -182,17 +215,43 @@ struct ProfileMappingGroupsView: View {
             }
             .padding(.horizontal, 14)
             .padding(.vertical, 9.5)
-            .background(
-                isPressed
-                    ? DesignTokens.accentSurface
-                    : (isHovered ? DesignTokens.hoverSurface : Color.clear)
-            )
+            .background(rowBackground(highlight: highlight, isPressed: isPressed, isHovered: isHovered))
+            .overlay(alignment: .leading) {
+                if isHighlighted {
+                    Rectangle()
+                        .fill(DesignTokens.accent.opacity(isFlashPeak ? 1.0 : (highlight == .settled ? 0.75 : 0.35)))
+                        .frame(width: 3.5)
+                }
+            }
+            .overlay {
+                if isHighlighted {
+                    Rectangle()
+                        .strokeBorder(
+                            isFlashPeak ? DesignTokens.accent : DesignTokens.accentBorder.opacity(highlight == .settled ? 1.0 : 0.4),
+                            lineWidth: isFlashPeak ? 1.5 : 1
+                        )
+                }
+            }
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .disabled(isGlobalSwitch)
+        .allowsHitTesting(!isGlobalSwitch)
+        .animation(.easeInOut(duration: 0.10), value: highlight)
         .onHover { hovering in
+            guard !isGlobalSwitch else { return }
             hoveredRowKey = hovering ? rowKey : (hoveredRowKey == rowKey ? nil : hoveredRowKey)
+        }
+    }
+
+    private func rowBackground(highlight: KeyHighlightIntensity, isPressed: Bool, isHovered: Bool) -> Color {
+        switch highlight {
+        case .flashOn: return DesignTokens.accentFlashSurface
+        case .flashOff: return DesignTokens.accentSurface.opacity(0.45)
+        case .settled: return DesignTokens.accentSurface
+        case .none:
+            if isPressed { return DesignTokens.accentSurface }
+            if isHovered { return DesignTokens.hoverSurface }
+            return .clear
         }
     }
 }

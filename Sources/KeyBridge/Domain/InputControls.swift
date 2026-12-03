@@ -57,7 +57,7 @@ enum GamepadControlGroup: String, CaseIterable, Identifiable {
     }
 }
 
-/// 小米蓝牙语音遥控器（RC001 / RC003）普通实体按键（语音键 F5 走独立语音链路）。
+/// 遥控器物理按键（覆盖小米 RC001/RC003、Apple Siri Remote 与 Chrome / Chromecast 遥控器）。
 enum RemoteButton: String, CaseIterable, Codable, Identifiable, Hashable {
     case power
     case up
@@ -71,10 +71,27 @@ enum RemoteButton: String, CaseIterable, Codable, Identifiable, Hashable {
     case tv
     case volumeUp = "volume_up"
     case volumeDown = "volume_down"
+    case playPause = "play_pause"
+    case mute = "mute"
+    case siriOrVoice = "voice_assistant"
+    case youtube = "youtube"
+    case netflix = "netflix"
+    case inputSource = "input_source"
+    case swipeUp = "swipe_up"
+    case swipeDown = "swipe_down"
+    case swipeLeft = "swipe_left"
+    case swipeRight = "swipe_right"
 
     var id: String { rawValue }
 
-    var hidUsage: UInt16 {
+    var isTouchSwipe: Bool {
+        switch self {
+        case .swipeUp, .swipeDown, .swipeLeft, .swipeRight: return true
+        default: return false
+        }
+    }
+
+    var xiaomiKeyboardUsage: UInt16? {
         switch self {
         case .power: return 0x66
         case .up: return 0x52
@@ -88,7 +105,14 @@ enum RemoteButton: String, CaseIterable, Codable, Identifiable, Hashable {
         case .tv: return 0x35
         case .volumeUp: return 0x80
         case .volumeDown: return 0x81
+        case .playPause, .mute, .siriOrVoice, .youtube, .netflix, .inputSource,
+             .swipeUp, .swipeDown, .swipeLeft, .swipeRight:
+            return nil
         }
+    }
+
+    var hidUsage: UInt16 {
+        xiaomiKeyboardUsage ?? 0
     }
 
     var displayName: String {
@@ -105,6 +129,50 @@ enum RemoteButton: String, CaseIterable, Codable, Identifiable, Hashable {
         case .tv: return "TV"
         case .volumeUp: return L10n.tr("音量 +", "Volume +")
         case .volumeDown: return L10n.tr("音量 −", "Volume −")
+        case .playPause: return L10n.tr("播放 / 暂停", "Play / Pause")
+        case .mute: return L10n.tr("静音", "Mute")
+        case .siriOrVoice: return L10n.tr("语音助手 / Siri", "Voice / Siri")
+        case .youtube: return "YouTube"
+        case .netflix: return "Netflix"
+        case .inputSource: return L10n.tr("信源切换", "Input Source")
+        case .swipeUp: return L10n.tr("触控上滑", "Swipe Up")
+        case .swipeDown: return L10n.tr("触控下滑", "Swipe Down")
+        case .swipeLeft: return L10n.tr("触控左滑", "Swipe Left")
+        case .swipeRight: return L10n.tr("触控右滑", "Swipe Right")
+        }
+    }
+
+    func displayName(in layout: RemoteLayoutPreset?) -> String {
+        guard let layout else { return displayName }
+        switch (layout, self) {
+        case (.appleTouchSurface, .ok):
+            return L10n.tr("触控面点击 (确定)", "Touch Surface Click")
+        case (.appleTouchSurface, .back):
+            return L10n.tr("MENU (返回)", "MENU (Back)")
+        case (.appleTouchSurface, .home):
+            return L10n.tr("TV / 主页", "TV / Home")
+        case (.appleTouchSurface, .siriOrVoice):
+            return L10n.tr("Siri 键", "Siri Button")
+        case (.appleClickpad, .ok):
+            return L10n.tr("中心确认 (Select)", "Center Select")
+        case (.appleClickpad, .back):
+            return L10n.tr("返回 (<)", "Back (<)")
+        case (.appleClickpad, .home):
+            return L10n.tr("TV / 控制中心", "TV / Home")
+        case (.appleClickpad, .siriOrVoice):
+            return L10n.tr("Siri 侧边键", "Siri Button")
+        case (.chromeGoogleTV, .ok):
+            return L10n.tr("确定 (Select)", "Select")
+        case (.chromeGoogleTV, .siriOrVoice):
+            return L10n.tr("Google 语音键", "Assistant")
+        case (.chromeGoogleTV, .youtube):
+            return "YouTube"
+        case (.chromeGoogleTV, .netflix):
+            return L10n.tr("Netflix / 快捷键", "Netflix / Shortcut")
+        case (.chromeGoogleTV, .inputSource):
+            return L10n.tr("信源切换 (Input)", "Input Source")
+        default:
+            return displayName
         }
     }
 
@@ -122,6 +190,16 @@ enum RemoteButton: String, CaseIterable, Codable, Identifiable, Hashable {
         case .tv: return "TV"
         case .volumeUp: return L10n.tr("音量+", "Vol+")
         case .volumeDown: return L10n.tr("音量−", "Vol−")
+        case .playPause: return L10n.tr("播放/暂停", "Play/Pause")
+        case .mute: return L10n.tr("静音", "Mute")
+        case .siriOrVoice: return L10n.tr("语音", "Voice")
+        case .youtube: return "YouTube"
+        case .netflix: return "Netflix"
+        case .inputSource: return L10n.tr("信源", "Input")
+        case .swipeUp: return L10n.tr("上滑", "Swipe ↑")
+        case .swipeDown: return L10n.tr("下滑", "Swipe ↓")
+        case .swipeLeft: return L10n.tr("左滑", "Swipe ←")
+        case .swipeRight: return L10n.tr("右滑", "Swipe →")
         }
     }
 
@@ -139,6 +217,16 @@ enum RemoteButton: String, CaseIterable, Codable, Identifiable, Hashable {
         case .tv: return "tv"
         case .volumeUp: return "speaker.plus"
         case .volumeDown: return "speaker.minus"
+        case .playPause: return "playpause"
+        case .mute: return "speaker.slash"
+        case .siriOrVoice: return "mic"
+        case .youtube: return "play.rectangle"
+        case .netflix: return "film"
+        case .inputSource: return "rectangle.on.rectangle"
+        case .swipeUp: return "arrow.up.circle"
+        case .swipeDown: return "arrow.down.circle"
+        case .swipeLeft: return "arrow.left.circle"
+        case .swipeRight: return "arrow.right.circle"
         }
     }
 
@@ -155,12 +243,18 @@ enum RemoteButton: String, CaseIterable, Codable, Identifiable, Hashable {
         case .power: return [.keyboard(keyCode: 90)]
         case .volumeUp: return [.systemKey(type: 0)]
         case .volumeDown: return [.systemKey(type: 1)]
-        case .back: return []
+        case .mute: return [.systemKey(type: 7)]
+        case .playPause: return [.systemKey(type: 16)]
+        case .back, .siriOrVoice, .youtube, .netflix, .inputSource,
+             .swipeUp, .swipeDown, .swipeLeft, .swipeRight:
+            return []
         }
     }
 
     static let usageMap: [UInt16: RemoteButton] = Dictionary(
-        uniqueKeysWithValues: allCases.map { ($0.hidUsage, $0) }
+        uniqueKeysWithValues: allCases.compactMap { button in
+            button.xiaomiKeyboardUsage.map { ($0, button) }
+        }
     )
 
     static func buttons(for usages: Set<UInt16>) -> Set<RemoteButton> {
@@ -286,6 +380,20 @@ enum InputControl: Hashable, Codable {
         switch self {
         case .remote: return .remote
         case .gamepad: return .gamepad
+        }
+    }
+
+    var rowID: String {
+        switch self {
+        case .remote(let button): return "r_\(button.id)"
+        case .gamepad(let control): return "g_\(control.id)"
+        }
+    }
+
+    func displayName(gamepadStyle: GamepadStyle) -> String {
+        switch self {
+        case .remote(let button): return button.displayName
+        case .gamepad(let control): return control.displayName(style: gamepadStyle)
         }
     }
 }

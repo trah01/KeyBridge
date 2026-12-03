@@ -21,7 +21,7 @@ enum WorkspaceTab: String, CaseIterable, Identifiable {
         switch self {
         case .profiles: return "square.stack.3d.up"
         case .voice: return "waveform"
-        case .devices: return "gamecontroller"
+        case .devices: return "av.remote"
         case .settings: return "gearshape"
         }
     }
@@ -144,21 +144,19 @@ struct MainWindowView: View {
                     value: coordinator.activeProfile.name
                 )
                 sidebarStatusRow(
-                    dot: coordinator.remoteBLEState.isReady ? .active : .idle,
+                    dot: coordinator.hasAnyConnectedRemote ? .active : .idle,
                     label: L10n.tr("遥控器", "Remote"),
-                    value: coordinator.remoteBLEState.isReady
-                        ? L10n.tr("已连接", "Online")
+                    value: coordinator.hasAnyConnectedRemote
+                        ? (coordinator.connectedRemotes.first?.brand.displayName ?? L10n.tr("已连接", "Online"))
                         : L10n.tr("未连接", "Offline")
                 )
-                sidebarStatusRow(
-                    dot: (coordinator.config.gamepad.enabled && !coordinator.connectedGamepads.isEmpty) ? .active : .idle,
-                    label: L10n.tr("手柄", "Gamepad"),
-                    value: !coordinator.config.gamepad.enabled
-                        ? L10n.tr("已停用", "Disabled")
-                        : (coordinator.connectedGamepads.isEmpty
-                            ? L10n.tr("未连接", "Offline")
-                            : L10n.tr("\(coordinator.connectedGamepads.count) 台在线", "\(coordinator.connectedGamepads.count) Online"))
-                )
+                if coordinator.shouldShowGamepadInUI {
+                    sidebarStatusRow(
+                        dot: .active,
+                        label: L10n.tr("手柄", "Gamepad"),
+                        value: L10n.tr("\(coordinator.connectedGamepads.count) 台在线", "\(coordinator.connectedGamepads.count) Online")
+                    )
+                }
             }
             .padding(12)
             .background(DesignTokens.cardBackground)
@@ -181,8 +179,10 @@ struct MainWindowView: View {
         case .voice:
             return coordinator.config.voice.triggerKey.shortLabel
         case .devices:
-            let online = (coordinator.remoteBLEState.isReady ? 1 : 0) +
-                (coordinator.config.gamepad.enabled ? coordinator.connectedGamepads.count : 0)
+            let remoteCount = coordinator.connectedRemotes.isEmpty
+                ? (coordinator.hasAnyConnectedRemote ? 1 : 0)
+                : coordinator.connectedRemotes.count
+            let online = remoteCount + (coordinator.shouldShowGamepadInUI ? coordinator.connectedGamepads.count : 0)
             return online > 0 ? "\(online)" : nil
         case .settings:
             return nil

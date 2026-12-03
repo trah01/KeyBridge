@@ -100,4 +100,128 @@ struct ProfileResolverTests {
         let padGlobal = ProfileResolver.resolveGamepadBinding(control: .buttonOptions, activeProfileID: codeID, in: config)
         #expect(padGlobal.binding.singleClick == .switchProfile)
     }
+
+    @Test("Differentiates directional vs touch-surface remote layouts and hides gamepad unless connected")
+    func remoteLayoutsAndDynamicDeviceSurfaces() {
+        #expect(!RemoteLayoutPreset.appleTouchSurface.hasDirectionalPad)
+        #expect(!RemoteLayoutPreset.appleTouchSurface.supports(.up))
+        #expect(!RemoteLayoutPreset.appleTouchSurface.supports(.down))
+        #expect(RemoteLayoutPreset.appleTouchSurface.supports(.ok))
+        #expect(RemoteLayoutPreset.appleTouchSurface.supports(.siriOrVoice))
+
+        #expect(RemoteLayoutPreset.appleClickpad.hasDirectionalPad)
+        #expect(RemoteLayoutPreset.appleClickpad.supports(.up))
+        #expect(RemoteLayoutPreset.chromeGoogleTV.supports(.youtube))
+        #expect(RemoteLayoutPreset.chromeGoogleTV.supports(.netflix))
+
+        let config = AppConfig.makeDefault()
+
+        // 默认未连接任何手柄时，即使 gamepad.enabled == true 也不展示手柄表面
+        let defaultSurfaces = DeviceSurfaceResolver.availableSurfaces(
+            config: config,
+            connectedRemotes: [],
+            connectedGamepads: []
+        )
+        #expect(defaultSurfaces == [.remote(.xiaomiStandard)])
+        #expect(!defaultSurfaces.contains(.gamepad))
+
+        // 自动识别到 1 代无方向键 Apple 遥控器时，首页直接切换为触控面布局
+        let appleTouchRemote = ConnectedRemoteInfo(
+            id: "apple_1",
+            name: "Siri Remote",
+            brand: .apple,
+            matchedPreset: .appleTouchSurface,
+            transport: .hid,
+            batteryPercent: 75,
+            isExclusive: true
+        )
+        let appleSurfaces = DeviceSurfaceResolver.availableSurfaces(
+            config: config,
+            connectedRemotes: [appleTouchRemote],
+            connectedGamepads: []
+        )
+        #expect(appleSurfaces == [.remote(.appleTouchSurface)])
+
+        // 自动识别不到具体型号时，返回 autoUnidentified 并按 manualLayout 展示供用户选择
+        let unknownRemote = ConnectedRemoteInfo(
+            id: "unknown_1",
+            name: "Generic TV Remote",
+            brand: .generic,
+            matchedPreset: nil,
+            transport: .hid,
+            batteryPercent: nil,
+            isExclusive: false
+        )
+        var manualConfig = config
+        manualConfig.remote.manualLayout = .chromeGoogleTV
+        let unknownResolution = DeviceSurfaceResolver.resolveRemoteLayouts(
+            settings: manualConfig.remote,
+            connectedRemotes: [unknownRemote]
+        )
+        #expect(unknownResolution.layouts == [.chromeGoogleTV])
+        #expect(unknownResolution.status == .autoUnidentified(deviceNames: ["Generic TV Remote"], fallback: .chromeGoogleTV))
+
+        // 连接手柄后才在首页展示手柄设备表面
+        let connectedPad = GamepadDeviceInfo(
+            id: "pad_1",
+            name: "DualSense",
+            productCategory: "DualSense",
+            style: .playStation,
+            batteryPercent: 80,
+            isCharging: false,
+            hasTouchpad: true
+        )
+        let withPadSurfaces = DeviceSurfaceResolver.availableSurfaces(
+            config: config,
+            connectedRemotes: [appleTouchRemote],
+            connectedGamepads: [connectedPad]
+        )
+        #expect(withPadSurfaces == [.remote(.appleTouchSurface), .gamepad])
+    }
+
+    @Test("Stores global switch button independently per remote layout and toggles Apple touch swipe group")
+    func perLayoutGlobalSwitchAndTouchpadModes() {
+        var config = AppConfig.makeDefault()
+        config.switcher.setGlobalSwitchButton(.tv, for: .xiaomiStandard)
+        config.switcher.setGlobalSwitchButton(.inputSource, for: .chromeGoogleTV)
+        config.switcher.setGlobalSwitchButton(.playPause, for: .appleTouchSurface)
+
+        let xiaomiTV = ProfileResolver.resolveRemoteBinding(
+            button: .tv,
+            layout: .xiaomiStandard,
+            activeProfileID: config.profiles[1].id,
+            in: config
+        )
+        #expect(xiaomiTV.binding.singleClick == .switchProfile)
+
+        let chromeInput = ProfileResolver.resolveRemoteBinding(
+            button: .inputSource,
+            layout: .chromeGoogleTV,
+            activeProfileID: config.profiles[1].id,
+            in: config
+        )
+        #expect(chromeInput.binding.singleClick == .switchProfile)
+
+        // Apple 触控面款仅配置了 playPause 为切方案键，不影响 Xiaomi 或 Chrome
+        let applePlay = ProfileResolver.resolveRemoteBinding(
+            button: .playPause,
+            layout: .appleTouchSurface,
+            activeProfileID: config.profiles[1].id,
+            in: config
+        )
+        #expect(applePlay.binding.singleClick == .switchProfile)
+
+        let xiaomiPlay = ProfileResolver.resolveRemoteBinding(
+            button: .playPause,
+            layout: .xiaomiStandard,
+            activeProfileID: config.profiles[0].id,
+            in: config
+        )
+        #expect(xiaomiPlay.binding.singleClick == .preset(.playPause))
+
+        // 触控面手势分组按 AppleTouchpadMode 实时显隐
+        #expect(RemoteLayoutPreset.appleTouchSurface.supports(.swipeUp, appleTouchpadMode: .directionalSwipe))
+        #expect(!RemoteLayoutPreset.appleTouchSurface.supports(.swipeUp, appleTouchpadMode: .smoothScroll))
+        #expect(!RemoteLayoutPreset.appleTouchSurface.supports(.swipeUp, appleTouchpadMode: .off))
+    }
 }

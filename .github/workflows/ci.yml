@@ -1,0 +1,52 @@
+name: CI
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+    branches:
+      - main
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test-and-package:
+    name: Test & Build macOS (${{ matrix.arch }})
+    runs-on: macos-15
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        arch: [arm64, x86_64]
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Show toolchain
+        run: |
+          swift --version
+          xcodebuild -version
+
+      - name: Run unit tests
+        if: matrix.arch == 'arm64'
+        run: swift test --parallel
+
+      - name: Build & sign app bundle (${{ matrix.arch }})
+        env:
+          TARGET_ARCH: ${{ matrix.arch }}
+          BUILDER: github-actions (${{ github.actor }})
+        run: |
+          chmod +x ./scripts/package-app.sh
+          ./scripts/package-app.sh
+
+      - name: Upload build archive
+        uses: actions/upload-artifact@v4
+        with:
+          name: KeyBridge-macos-${{ matrix.arch }}
+          path: dist/KeyBridge-macos-${{ matrix.arch }}.zip
+          retention-days: 7

@@ -86,3 +86,64 @@ struct GamepadAnalogDigitizer {
         return edges
     }
 }
+
+struct RemoteTouchEdge: Equatable {
+    let button: RemoteButton
+    let phase: ButtonPressPhase
+}
+
+/// 纯逻辑：基于 GCMicroGamepad 相对触控位移识别 Apple Siri Remote 四向轻扫或像素级平滑滚动。
+struct RemoteTouchSwipeRecognizer {
+    static let pressThreshold: Float = 0.52
+    static let releaseThreshold: Float = 0.24
+
+    private(set) var activeSwipe: RemoteButton?
+    private var previousTouch: (x: Float, y: Float)?
+
+    mutating func updateSwipe(x: Float, y: Float) -> [RemoteTouchEdge] {
+        let magnitude = max(abs(x), abs(y))
+        if let active = activeSwipe {
+            guard magnitude <= Self.releaseThreshold else { return [] }
+            activeSwipe = nil
+            return [RemoteTouchEdge(button: active, phase: .release)]
+        }
+
+        guard magnitude >= Self.pressThreshold else { return [] }
+        let direction: RemoteButton
+        if abs(y) >= abs(x) {
+            direction = y >= 0 ? .swipeUp : .swipeDown
+        } else {
+            direction = x >= 0 ? .swipeRight : .swipeLeft
+        }
+        activeSwipe = direction
+        return [RemoteTouchEdge(button: direction, phase: .press)]
+    }
+
+    mutating func smoothScrollDelta(x: Float, y: Float, sensitivity: Double) -> (deltaX: Int32, deltaY: Int32)? {
+        if x == 0 && y == 0 {
+            previousTouch = nil
+            return nil
+        }
+        guard let prev = previousTouch else {
+            previousTouch = (x, y)
+            return nil
+        }
+
+        let dx = Double(x - prev.x)
+        let dy = Double(y - prev.y)
+        previousTouch = (x, y)
+
+        let clampedSensitivity = max(1, min(10, sensitivity))
+        let scrollY = Int32((dy * clampedSensitivity * 18.0).rounded())
+        let scrollX = Int32((-dx * clampedSensitivity * 15.0).rounded())
+        guard abs(scrollX) >= 1 || abs(scrollY) >= 1 else { return nil }
+        return (scrollX, scrollY)
+    }
+
+    mutating func reset() -> [RemoteTouchEdge] {
+        previousTouch = nil
+        guard let active = activeSwipe else { return [] }
+        activeSwipe = nil
+        return [RemoteTouchEdge(button: active, phase: .release)]
+    }
+}

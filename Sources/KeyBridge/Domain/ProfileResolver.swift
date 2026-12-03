@@ -72,13 +72,14 @@ enum ProfileResolver {
         return (fallbackID, .autoRestoredDefault)
     }
 
-    /// 解析遥控器某键在指定方案下的生效绑定（含全局切方案键与默认方案继承）。
+    /// 解析遥控器某键在指定布局与方案下的生效绑定（含全局切方案键与默认方案继承）。
     static func resolveRemoteBinding(
         button: RemoteButton,
+        layout: RemoteLayoutPreset = .xiaomiStandard,
         activeProfileID: UUID,
         in config: AppConfig
     ) -> ResolvedBinding {
-        if config.switcher.globalRemoteSwitchButton == button {
+        if config.switcher.globalSwitchButton(for: layout) == button {
             return ResolvedBinding(
                 binding: ButtonGestureBinding(singleClick: .switchProfile),
                 isInherited: false

@@ -1,77 +1,73 @@
 import Foundation
+import IOKit
 import IOKit.hid
 
-enum RemoteHIDReportParser {
-    static func usages(reportID: UInt32, data: Data) -> Set<UInt16>? {
-        guard reportID == 1 else { return nil }
-        var bytes = Array(data)
-        if bytes.count == 7, bytes.first == UInt8(reportID) {
-            bytes.removeFirst()
-        }
-        guard !bytes.isEmpty, bytes.count.isMultiple(of: 2) else { return nil }
-        var result = Set<UInt16>()
-        for idx in stride(from: 0, to: bytes.count, by: 2) {
-            let usage = UInt16(bytes[idx]) | (UInt16(bytes[idx + 1]) << 8)
-            if usage != 0 { result.insert(usage) }
-        }
-        return result
+private func kbHIDDeviceMatched(
+    context: UnsafeMutableRawPointer?, result: IOReturn, sender: UnsafeMutableRawPointer?, device: IOHIDDevice
+) {
+    guard let context, result == kIOReturnSuccess else { return }
+    let retained = Unmanaged.passRetained(device)
+    let monitor = Unmanaged<XiaomiHIDMonitor>.fromOpaque(context).takeUnretainedValue()
+    DispatchQueue.main.async { [weak monitor] in
+        let dev = retained.takeRetainedValue()
+        monitor?.activateDevice(dev)
     }
 }
 
-private func kbHIDDeviceMatched(
-    context: UnsafeMutableRawPointer?,
-    result: IOReturn,
-    sender: UnsafeMutableRawPointer?,
-    device: IOHIDDevice
-) {
-    guard let context else { return }
-    Unmanaged<XiaomiHIDMonitor>.fromOpaque(context).takeUnretainedValue()
-        .deviceMatched(result: result, device: device)
-}
-
 private func kbHIDDeviceRemoved(
-    context: UnsafeMutableRawPointer?,
-    result: IOReturn,
-    sender: UnsafeMutableRawPointer?,
-    device: IOHIDDevice
+    context: UnsafeMutableRawPointer?, result: IOReturn, sender: UnsafeMutableRawPointer?, device: IOHIDDevice
 ) {
     guard let context else { return }
-    Unmanaged<XiaomiHIDMonitor>.fromOpaque(context).takeUnretainedValue()
-        .deviceRemoved(device: device)
+    let retained = Unmanaged.passRetained(device)
+    let monitor = Unmanaged<XiaomiHIDMonitor>.fromOpaque(context).takeUnretainedValue()
+    DispatchQueue.main.async { [weak monitor] in
+        let dev = retained.takeRetainedValue()
+        monitor?.deactivateDevice(dev)
+    }
 }
 
 private func kbHIDInputReport(
-    context: UnsafeMutableRawPointer?,
-    result: IOReturn,
-    sender: UnsafeMutableRawPointer?,
-    type: IOHIDReportType,
-    reportID: UInt32,
-    report: UnsafeMutablePointer<UInt8>,
-    reportLength: CFIndex,
-    timeStamp: UInt64
+    context: UnsafeMutableRawPointer?, result: IOReturn, sender: UnsafeMutableRawPointer?,
+    type: IOHIDReportType, reportID: UInt32, report: UnsafeMutablePointer<UInt8>,
+    reportLength: CFIndex, timeStamp: UInt64
 ) {
     guard let context, let sender, result == kIOReturnSuccess, reportLength > 0 else { return }
     let monitor = Unmanaged<XiaomiHIDMonitor>.fromOpaque(context).takeUnretainedValue()
     let device = Unmanaged<IOHIDDevice>.fromOpaque(sender).takeUnretainedValue()
-    let data = Data(bytes: report, count: reportLength)
     monitor.handleRawReport(
-        device: device,
-        reportID: reportID,
-        data: data,
+        device: device, reportID: reportID,
+        data: Data(bytes: report, count: reportLength),
         timestampNs: HIDReportClock.uptimeNanoseconds(fromMachTime: timeStamp)
     )
 }
 
-/// 监听小米 RC001/RC003 原始 HID 报告，支持独占/非独占回退、macOS 27 双通道去重与按键边沿派发。
+private func kbHIDInputValue(
+    context: UnsafeMutableRawPointer?, result: IOReturn, sender: UnsafeMutableRawPointer?, value: IOHIDValue
+) {
+    guard let context, result == kIOReturnSuccess else { return }
+    let monitor = Unmanaged<XiaomiHIDMonitor>.fromOpaque(context).takeUnretainedValue()
+    let element = IOHIDValueGetElement(value)
+    monitor.handleInputValue(device: IOHIDElementGetDevice(element), element: element, value: value)
+}
+
+/// 监听多品牌遥控器（小米 RC001/RC003、Apple Siri Remote、Chrome / Chromecast 与通用 HID 遥控器）。
 final class XiaomiHIDMonitor {
     var onStatusChanged: (String, Bool) -> Void = { _, _ in }
+    var onConnectedRemotesChanged: ([ConnectedRemoteInfo]) -> Void = { _ in }
     var onVoiceKeyPressed: () -> Void = {}
-    var onButtonEvent: (RemoteButton, ButtonPressPhase) -> Void = { _, _ in }
+    var onButtonEvent: (RemoteButton, ButtonPressPhase, RemoteLayoutPreset?) -> Void = { _, _, _ in }
     var onActiveButtonsChanged: (Set<RemoteButton>) -> Void = { _ in }
 
     private struct DeviceRegistration {
         let device: IOHIDDevice
-        let buffer: UnsafeMutablePointer<UInt8>
+        let devicePtr: UInt
+        let identifier: String
+        let displayName: String
+        let brand: RemoteBrand
+        let matchedPreset: RemoteLayoutPreset?
+        let isXiaomiRawReport: Bool
+        let isExclusive: Bool
+        let buffer: UnsafeMutablePointer<UInt8>?
         let length: CFIndex
     }
 
@@ -83,9 +79,17 @@ final class XiaomiHIDMonitor {
     private var scheduledRunLoop: CFRunLoop?
     private var registrations: [DeviceRegistration] = []
     private var retiredBuffers: [(UnsafeMutablePointer<UInt8>, CFIndex)] = []
+    private var valueTrackers: [UInt: RemoteHIDValueTracker] = [:]
+    private var deviceButtons: [UInt: Set<RemoteButton>] = [:]
     private var voiceKeyDown = false
     private var pressedButtons = Set<RemoteButton>()
-    private var deviceOpened = false
+    private var fallbackLayoutPreset: RemoteLayoutPreset = .xiaomiStandard
+
+    func setFallbackLayoutPreset(_ preset: RemoteLayoutPreset) {
+        stateLock.lock()
+        fallbackLayoutPreset = preset
+        stateLock.unlock()
+    }
 
     func start() {
         stop()
@@ -96,11 +100,7 @@ final class XiaomiHIDMonitor {
         _ = suppressor.start()
 
         let manager = IOHIDManagerCreate(kCFAllocatorDefault, IOOptionBits(kIOHIDOptionsTypeNone))
-        let matching: [String: Any] = [
-            kIOHIDVendorIDKey as String: HIDKeyMapper.xiaomiVendorID,
-            kIOHIDProductIDKey as String: HIDKeyMapper.xiaomiProductID,
-        ]
-        IOHIDManagerSetDeviceMatching(manager, matching as CFDictionary)
+        IOHIDManagerSetDeviceMatchingMultiple(manager, RemoteHardwareCatalog.hidMatchingCriteria as CFArray)
 
         let context = Unmanaged.passUnretained(self).toOpaque()
         IOHIDManagerRegisterDeviceMatchingCallback(manager, kbHIDDeviceMatched, context)
@@ -121,8 +121,9 @@ final class XiaomiHIDMonitor {
         }
 
         self.manager = manager
-        onStatusChanged(L10n.tr("等待小米遥控器按键信号…", "Waiting for Xiaomi remote…"), false)
-        AppLogger.shared.write("XIAOMI_HID started")
+        onStatusChanged(L10n.tr("等待遥控器按键信号…", "Waiting for remote…"), false)
+        onConnectedRemotesChanged([])
+        AppLogger.shared.write("REMOTE_HID started")
     }
 
     func stop() {
@@ -135,122 +136,137 @@ final class XiaomiHIDMonitor {
             self.manager = nil
         }
         scheduledRunLoop = nil
-        if reportLoop.stop() {
-            releaseRetiredBuffers()
-        }
-        releaseAllPressedButtons()
-        deviceOpened = false
+        if reportLoop.stop() { releaseRetiredBuffers() }
+        commitButtonState(devicePtr: nil, nextDeviceButtons: nil, voiceDown: false, armSuppressor: false, sourcePreset: nil)
+        onConnectedRemotesChanged([])
     }
 
-    fileprivate func deviceMatched(result: IOReturn, device: IOHIDDevice) {
-        guard result == kIOReturnSuccess else { return }
-        let retained = Unmanaged.passRetained(device)
-        DispatchQueue.main.async { [weak self] in
-            let dev = retained.takeRetainedValue()
-            self?.activateDevice(dev)
-        }
-    }
+    fileprivate func activateDevice(_ device: IOHIDDevice) {
+        let vendorID = intProperty(device, key: kIOHIDVendorIDKey) ?? 0
+        let productID = intProperty(device, key: kIOHIDProductIDKey) ?? 0
+        let product = stringProperty(device, key: kIOHIDProductKey)
+        let manufacturer = stringProperty(device, key: kIOHIDManufacturerKey)
+        let usagePage = intProperty(device, key: kIOHIDPrimaryUsagePageKey) ?? 0
+        let usage = intProperty(device, key: kIOHIDPrimaryUsageKey) ?? 0
 
-    fileprivate func deviceRemoved(device: IOHIDDevice) {
-        let retained = Unmanaged.passRetained(device)
-        DispatchQueue.main.async { [weak self] in
-            let dev = retained.takeRetainedValue()
-            self?.deactivateDevice(dev)
-        }
-    }
+        guard let classified = RemoteHardwareCatalog.classifyHIDDevice(
+            vendorID: vendorID, productID: productID, product: product,
+            manufacturer: manufacturer, primaryUsagePage: usagePage, primaryUsage: usage
+        ) else { return }
 
-    private func activateDevice(_ device: IOHIDDevice) {
-        let seize = IOHIDDeviceOpen(device, IOOptionBits(kIOHIDOptionsTypeSeizeDevice))
-        let modeText: String
-        if seize == kIOReturnSuccess {
-            modeText = L10n.tr("已接管（独占模式）", "Captured (Exclusive)")
+        let isExclusive: Bool
+        if IOHIDDeviceOpen(device, IOOptionBits(kIOHIDOptionsTypeSeizeDevice)) == kIOReturnSuccess {
+            isExclusive = true
         } else {
             let monitor = IOHIDDeviceOpen(device, IOOptionBits(kIOHIDOptionsTypeNone))
             guard monitor == kIOReturnSuccess else {
                 onStatusChanged(L10n.tr("遥控器打开失败 (错误码 \(monitor))", "Failed to open remote (\(monitor))"), false)
                 return
             }
-            modeText = L10n.tr("已接管（兼容模式）", "Captured (Compatible)")
+            isExclusive = false
         }
 
-        registerPerDeviceCallback(device)
-        deviceOpened = true
-        onStatusChanged(modeText, true)
-        AppLogger.shared.write("XIAOMI_HID device_matched mode=\(modeText)")
+        let isXiaomiRaw = vendorID == HIDKeyMapper.xiaomiVendorID && productID == HIDKeyMapper.xiaomiProductID
+        let trimmed = product?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let displayName = (trimmed?.isEmpty == false ? trimmed : nil) ?? classified.preset?.shortName ?? classified.brand.displayName
+        let serial = stringProperty(device, key: kIOHIDSerialNumberKey) ?? ""
+        let identifier = serial.isEmpty ? "\(vendorID):\(productID):\(displayName)" : "\(vendorID):\(productID):\(serial)"
+
+        registerPerDeviceCallback(
+            device, identifier: identifier, displayName: displayName,
+            brand: classified.brand, matchedPreset: classified.preset,
+            isXiaomiRawReport: isXiaomiRaw, isExclusive: isExclusive
+        )
+        publishStatusAndDevices()
+        AppLogger.shared.write("REMOTE_HID matched name=\(displayName) brand=\(classified.brand.rawValue) exclusive=\(isExclusive)")
     }
 
-    private func deactivateDevice(_ device: IOHIDDevice) {
+    fileprivate func deactivateDevice(_ device: IOHIDDevice) {
+        let ptr = UInt(bitPattern: Unmanaged.passUnretained(device).toOpaque())
         unregisterDevice(device)
         IOHIDDeviceClose(device, IOOptionBits(kIOHIDOptionsTypeNone))
-        releaseAllPressedButtons()
-        if registrations.isEmpty {
-            deviceOpened = false
-            onStatusChanged(L10n.tr("遥控器已断开", "Remote disconnected"), false)
-        }
+        commitButtonState(devicePtr: ptr, nextDeviceButtons: nil, voiceDown: nil, armSuppressor: false, sourcePreset: nil)
+        publishStatusAndDevices()
     }
 
-    /// macOS 27 必须同时注册 per-device 回调，因为写入 UserKeyMapping 后 manager 回调可能停止投递。
-    private func registerPerDeviceCallback(_ device: IOHIDDevice) {
+    private func registerPerDeviceCallback(
+        _ device: IOHIDDevice, identifier: String, displayName: String,
+        brand: RemoteBrand, matchedPreset: RemoteLayoutPreset?,
+        isXiaomiRawReport: Bool, isExclusive: Bool
+    ) {
         let ptr = UInt(bitPattern: Unmanaged.passUnretained(device).toOpaque())
         stateLock.lock()
         defer { stateLock.unlock() }
-        guard !registrations.contains(where: {
-            UInt(bitPattern: Unmanaged.passUnretained($0.device).toOpaque()) == ptr
-        }) else { return }
+        guard !registrations.contains(where: { $0.devicePtr == ptr }) else { return }
 
-        let maxLen = (IOHIDDeviceGetProperty(device, kIOHIDMaxInputReportSizeKey as CFString) as? NSNumber)?.intValue ?? 64
-        let length = CFIndex(max(64, maxLen))
-        let buffer = UnsafeMutablePointer<UInt8>.allocate(capacity: Int(length))
-        buffer.initialize(repeating: 0, count: Int(length))
+        let context = Unmanaged.passUnretained(self).toOpaque()
+        var buffer: UnsafeMutablePointer<UInt8>?
+        var length: CFIndex = 0
+        if isXiaomiRawReport {
+            let maxLen = (IOHIDDeviceGetProperty(device, kIOHIDMaxInputReportSizeKey as CFString) as? NSNumber)?.intValue ?? 64
+            length = CFIndex(max(64, maxLen))
+            let allocated = UnsafeMutablePointer<UInt8>.allocate(capacity: Int(length))
+            allocated.initialize(repeating: 0, count: Int(length))
+            buffer = allocated
+            IOHIDDeviceRegisterInputReportWithTimeStampCallback(device, allocated, length, kbHIDInputReport, context)
+        } else {
+            valueTrackers[ptr] = RemoteHIDValueTracker()
+            IOHIDDeviceRegisterInputValueCallback(device, kbHIDInputValue, context)
+        }
 
-        IOHIDDeviceRegisterInputReportWithTimeStampCallback(
-            device,
-            buffer,
-            length,
-            kbHIDInputReport,
-            Unmanaged.passUnretained(self).toOpaque()
-        )
         let rl = scheduledRunLoop ?? RunLoop.main.getCFRunLoop()
         IOHIDDeviceScheduleWithRunLoop(device, rl, CFRunLoopMode.commonModes.rawValue)
-        registrations.append(DeviceRegistration(device: device, buffer: buffer, length: length))
+        registrations.append(DeviceRegistration(
+            device: device, devicePtr: ptr, identifier: identifier, displayName: displayName,
+            brand: brand, matchedPreset: matchedPreset, isXiaomiRawReport: isXiaomiRawReport,
+            isExclusive: isExclusive, buffer: buffer, length: length
+        ))
     }
 
     private func unregisterDevice(_ device: IOHIDDevice) {
         let ptr = UInt(bitPattern: Unmanaged.passUnretained(device).toOpaque())
         stateLock.lock()
-        guard let idx = registrations.firstIndex(where: {
-            UInt(bitPattern: Unmanaged.passUnretained($0.device).toOpaque()) == ptr
-        }) else {
+        guard let idx = registrations.firstIndex(where: { $0.devicePtr == ptr }) else {
             stateLock.unlock()
             return
         }
         let reg = registrations.remove(at: idx)
+        valueTrackers.removeValue(forKey: ptr)
         stateLock.unlock()
 
-        IOHIDDeviceRegisterInputReportWithTimeStampCallback(reg.device, reg.buffer, reg.length, nil, nil)
-        if let rl = scheduledRunLoop {
-            IOHIDDeviceUnscheduleFromRunLoop(reg.device, rl, CFRunLoopMode.commonModes.rawValue)
+        detachCallbacks(for: reg)
+        if let buf = reg.buffer {
+            stateLock.lock()
+            retiredBuffers.append((buf, reg.length))
+            stateLock.unlock()
         }
-        stateLock.lock()
-        retiredBuffers.append((reg.buffer, reg.length))
-        stateLock.unlock()
     }
 
     private func unregisterAllDevices() {
         stateLock.lock()
         let current = registrations
         registrations.removeAll()
+        valueTrackers.removeAll()
         stateLock.unlock()
         for reg in current {
-            IOHIDDeviceRegisterInputReportWithTimeStampCallback(reg.device, reg.buffer, reg.length, nil, nil)
-            if let rl = scheduledRunLoop {
-                IOHIDDeviceUnscheduleFromRunLoop(reg.device, rl, CFRunLoopMode.commonModes.rawValue)
-            }
+            detachCallbacks(for: reg)
             IOHIDDeviceClose(reg.device, IOOptionBits(kIOHIDOptionsTypeNone))
         }
+        let allocated = current.compactMap { $0.buffer.map { ($0, $0.length) } }
         stateLock.lock()
-        retiredBuffers.append(contentsOf: current.map { ($0.buffer, $0.length) })
+        retiredBuffers.append(contentsOf: allocated)
         stateLock.unlock()
+    }
+
+    private func detachCallbacks(for reg: DeviceRegistration) {
+        if reg.isXiaomiRawReport, let buf = reg.buffer {
+            IOHIDDeviceRegisterInputReportWithTimeStampCallback(reg.device, buf, reg.length, nil, nil)
+        } else {
+            IOHIDDeviceRegisterInputValueCallback(reg.device, nil, nil)
+        }
+        if let rl = scheduledRunLoop {
+            IOHIDDeviceUnscheduleFromRunLoop(reg.device, rl, CFRunLoopMode.commonModes.rawValue)
+        }
     }
 
     private func releaseRetiredBuffers() {
@@ -264,62 +280,138 @@ final class XiaomiHIDMonitor {
         }
     }
 
-    fileprivate func handleRawReport(
-        device: IOHIDDevice,
-        reportID: UInt32,
-        data: Data,
-        timestampNs: UInt64
-    ) {
-        let key = HIDReportDedupKey(
-            devicePointer: UInt(bitPattern: Unmanaged.passUnretained(device).toOpaque()),
-            reportID: reportID,
-            data: data
-        )
+    fileprivate func handleRawReport(device: IOHIDDevice, reportID: UInt32, data: Data, timestampNs: UInt64) {
+        let ptr = UInt(bitPattern: Unmanaged.passUnretained(device).toOpaque())
+        let key = HIDReportDedupKey(devicePointer: ptr, reportID: reportID, data: data)
         stateLock.lock()
-        let dropped = dedup.shouldDrop(key: key, timestampNs: timestampNs)
+        let isRegistered = registrations.contains { $0.devicePtr == ptr && $0.isXiaomiRawReport }
+        let dropped = !isRegistered || dedup.shouldDrop(key: key, timestampNs: timestampNs)
         stateLock.unlock()
         if dropped { return }
 
         guard let usages = RemoteHIDReportParser.usages(reportID: reportID, data: data) else { return }
-        let nextButtons = RemoteButton.buttons(for: usages)
-
-        // 尽早在 HID 回调线程登记事件抑制，抢在系统原生音量/按键事件之前。
-        stateLock.lock()
+        let nextDeviceButtons = RemoteButton.buttons(for: usages)
         let voiceDown = usages.contains(UInt16(truncatingIfNeeded: HIDKeyMapper.voiceSourceUsage))
-        let voicePressed = voiceDown && !voiceKeyDown
-        voiceKeyDown = voiceDown
-        let prevButtons = pressedButtons
-        pressedButtons = nextButtons
+        commitButtonState(
+            devicePtr: ptr,
+            nextDeviceButtons: nextDeviceButtons,
+            voiceDown: voiceDown,
+            armSuppressor: true,
+            sourcePreset: .xiaomiStandard
+        )
+    }
+
+    fileprivate func handleInputValue(device: IOHIDDevice, element: IOHIDElement, value: IOHIDValue) {
+        let elementType = IOHIDElementGetType(element)
+        guard elementType == kIOHIDElementTypeInput_Button ||
+              elementType == kIOHIDElementTypeInput_Misc ||
+              elementType == kIOHIDElementTypeInput_ScanCodes else { return }
+
+        let ptr = UInt(bitPattern: Unmanaged.passUnretained(device).toOpaque())
+        let cookie = UInt32(IOHIDElementGetCookie(element))
+        let usagePage = IOHIDElementGetUsagePage(element)
+        let usage = IOHIDElementGetUsage(element)
+        let logicalMax = Int(IOHIDElementGetLogicalMax(element))
+        let intValue = Int(IOHIDValueGetIntegerValue(value))
+        let isRelative = IOHIDElementIsRelative(element)
+
+        stateLock.lock()
+        guard let reg = registrations.first(where: { $0.devicePtr == ptr && !$0.isXiaomiRawReport }),
+              var tracker = valueTrackers[ptr] else {
+            stateLock.unlock()
+            return
+        }
+        let resolvedPreset = reg.matchedPreset ?? fallbackLayoutPreset
+        let nextDeviceButtons = tracker.handleValue(
+            cookie: cookie, usagePage: usagePage, usage: usage,
+            logicalMax: logicalMax, intValue: intValue, isRelative: isRelative,
+            preset: resolvedPreset
+        )
+        valueTrackers[ptr] = tracker
         stateLock.unlock()
 
-        let newlyPressed = nextButtons.subtracting(prevButtons)
-        let newlyReleased = prevButtons.subtracting(nextButtons)
+        commitButtonState(
+            devicePtr: ptr,
+            nextDeviceButtons: nextDeviceButtons,
+            voiceDown: nil,
+            armSuppressor: !reg.isExclusive,
+            sourcePreset: resolvedPreset
+        )
+    }
+
+    private func commitButtonState(
+        devicePtr: UInt?,
+        nextDeviceButtons: Set<RemoteButton>?,
+        voiceDown: Bool?,
+        armSuppressor: Bool,
+        sourcePreset: RemoteLayoutPreset?
+    ) {
+        stateLock.lock()
+        var voicePressed = false
+        if let voiceDown {
+            voicePressed = voiceDown && !voiceKeyDown
+            voiceKeyDown = voiceDown
+        }
+        if let devicePtr {
+            if let nextDeviceButtons { deviceButtons[devicePtr] = nextDeviceButtons }
+            else { deviceButtons.removeValue(forKey: devicePtr) }
+        } else {
+            deviceButtons.removeAll()
+        }
+        let prevAll = pressedButtons
+        let nextAll = deviceButtons.values.reduce(into: Set<RemoteButton>()) { $0.formUnion($1) }
+        pressedButtons = nextAll
+        stateLock.unlock()
+
+        let newlyPressed = nextAll.subtracting(prevAll)
+        let newlyReleased = prevAll.subtracting(nextAll)
         guard voicePressed || !newlyPressed.isEmpty || !newlyReleased.isEmpty else { return }
 
-        for btn in newlyPressed { suppressor.arm(button: btn, isDown: true) }
-        for btn in newlyReleased { suppressor.arm(button: btn, isDown: false) }
+        if armSuppressor {
+            for btn in newlyPressed { suppressor.arm(button: btn, isDown: true) }
+            for btn in newlyReleased { suppressor.arm(button: btn, isDown: false) }
+        }
 
         DispatchQueue.main.async { [weak self] in
             guard let self else { return }
             if voicePressed { self.onVoiceKeyPressed() }
-            self.onActiveButtonsChanged(nextButtons)
-            for btn in newlyPressed { self.onButtonEvent(btn, .press) }
-            for btn in newlyReleased { self.onButtonEvent(btn, .release) }
+            self.onActiveButtonsChanged(nextAll)
+            for btn in newlyPressed { self.onButtonEvent(btn, .press, sourcePreset) }
+            for btn in newlyReleased { self.onButtonEvent(btn, .release, sourcePreset) }
         }
     }
 
-    private func releaseAllPressedButtons() {
+    private func publishStatusAndDevices() {
         stateLock.lock()
-        let prev = pressedButtons
-        pressedButtons.removeAll()
-        voiceKeyDown = false
+        let snapshot = registrations
         stateLock.unlock()
-        guard !prev.isEmpty else { return }
-        DispatchQueue.main.async { [weak self] in
-            guard let self else { return }
-            self.onActiveButtonsChanged([])
-            for btn in prev { self.onButtonEvent(btn, .release) }
+
+        var seen = Set<String>()
+        let connected: [ConnectedRemoteInfo] = snapshot.compactMap { reg in
+            guard seen.insert(reg.identifier).inserted else { return nil }
+            return ConnectedRemoteInfo(
+                id: "hid_\(reg.identifier)", name: reg.displayName,
+                brand: reg.brand, matchedPreset: reg.matchedPreset,
+                transport: .hid, batteryPercent: nil, isExclusive: reg.isExclusive
+            )
         }
+        onConnectedRemotesChanged(connected)
+
+        if let first = connected.first {
+            let mode = first.isExclusive ? L10n.tr("独占接管", "Exclusive") : L10n.tr("兼容接管", "Compatible")
+            let suffix = connected.count > 1 ? " +\(connected.count - 1)" : ""
+            onStatusChanged("\(first.name)\(suffix) (\(mode))", true)
+        } else {
+            onStatusChanged(L10n.tr("等待遥控器连接…", "Waiting for remote…"), false)
+        }
+    }
+
+    private func intProperty(_ device: IOHIDDevice, key: String) -> Int? {
+        (IOHIDDeviceGetProperty(device, key as CFString) as? NSNumber)?.intValue
+    }
+
+    private func stringProperty(_ device: IOHIDDevice, key: String) -> String? {
+        IOHIDDeviceGetProperty(device, key as CFString) as? String
     }
 
     deinit { stop() }

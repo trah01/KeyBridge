@@ -42,15 +42,17 @@ enum RemoteBLECandidatePolicy {
         "xiaomi bluetooth remote 2 pro",
         "小米蓝牙语音遥控器",
         "xiaomi rc",
-    ]
-    private static let rejectedNames: Set<String> = [
         "chromecast",
         "chromecast remote",
         "chromecast 遥控器",
+        "google tv remote",
+        "google tv streamer remote",
         "remote g10",
         "remoteg10",
         "g10",
+        "g9n9n",
     ]
+    private static let rejectedNames: Set<String> = []
 
     static func isAccepted(name: String?, advertisedName: String?, hasATVVService: Bool) -> Bool {
         let candidateName = advertisedName ?? name

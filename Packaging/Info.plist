@@ -27,7 +27,7 @@
 	<key>LSUIElement</key>
 	<true/>
 	<key>NSBluetoothAlwaysUsageDescription</key>
-	<string>KeyBridge 需要蓝牙权限以连接小米语音遥控器并接收语音数据。</string>
+	<string>KeyBridge 需要蓝牙权限以连接蓝牙语音遥控器并接收语音数据。</string>
 	<key>NSMicrophoneUsageDescription</key>
 	<string>KeyBridge 需要麦克风权限以便在使用本机麦克风或手柄触发语音时向虚拟声卡传输音频。</string>
 	<key>GCSupportsControllerUserInteraction</key>

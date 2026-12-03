@@ -240,7 +240,8 @@ final class XiaomiBLEBridge: NSObject {
             failureCount = 0
             if let peripheral {
                 targetUUID = peripheral.identifier
-                state = .ready(name: peripheral.name ?? "小米蓝牙遥控器", identifier: peripheral.identifier)
+                let fallbackName = L10n.tr("蓝牙语音遥控器", "Bluetooth Voice Remote")
+                state = .ready(name: peripheral.name ?? fallbackName, identifier: peripheral.identifier)
                 AppLogger.shared.write("BLE ready frame=\(parsed.frameSize) version=\(parsed.version)")
             }
 
@@ -294,7 +295,10 @@ final class XiaomiBLEBridge: NSObject {
                 pendingSync = nil
             }
             let decoded = decoder.decode(frame)
-            let samples = PCMPostprocessor.smooth(decoded)
+            let smoothed = PCMPostprocessor.smooth(decoded)
+            let samples = capabilities.sampleRate == 8_000
+                ? PCMPostprocessor.upsample8kTo16k(smoothed)
+                : smoothed
             delegate?.bleBridge(self, didDecodePCM: samples)
         }
     }

@@ -4,6 +4,7 @@ import SwiftUI
 
 struct DevicesWorkspaceView: View {
     @ObservedObject var coordinator: AppCoordinator
+    @State private var showOfflineGamepadOptions = false
 
     var body: some View {
         VStack(spacing: 0) {
@@ -19,7 +20,7 @@ struct DevicesWorkspaceView: View {
                     Button {
                         coordinator.reconnectRemote()
                     } label: {
-                        Label(L10n.tr("重新连接遥控器", "Reconnect Remote"), systemImage: "arrow.clockwise")
+                        Label(L10n.tr("重新扫描遥控器", "Rescan Remotes"), systemImage: "arrow.clockwise")
                     }
                     .buttonStyle(CleanButtonStyle(variant: .primary))
                 }
@@ -27,104 +28,30 @@ struct DevicesWorkspaceView: View {
 
             ScrollView {
                 VStack(alignment: .leading, spacing: DesignTokens.spacingLG) {
-                    remoteDeviceCard
+                    RemoteDevicesCardView(coordinator: coordinator)
                     unifiedGamepadCard
                     permissionsSection
                 }
                 .padding(DesignTokens.spacingLG)
                 .animation(.easeInOut(duration: 0.18), value: coordinator.config.gamepad.enabled)
-                .animation(.easeInOut(duration: 0.18), value: coordinator.config.remoteMappingEnabled)
+                .animation(.easeInOut(duration: 0.18), value: coordinator.connectedGamepads.isEmpty)
+                .animation(.easeInOut(duration: 0.18), value: showOfflineGamepadOptions)
             }
         }
         .background(DesignTokens.windowBackground)
     }
 
-    // MARK: - 小米蓝牙语音遥控器
-
-    private var remoteDeviceCard: some View {
-        SectionCard(title: L10n.tr("小米蓝牙语音遥控器", "Xiaomi Voice Remote")) {
-            HStack(spacing: 12) {
-                IconBadgeTile(
-                    systemImage: "av.remote",
-                    highlighted: coordinator.remoteBLEState.isReady,
-                    size: 36
-                )
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(L10n.tr("Xiaomi RC001 / RC003 蓝牙语音遥控器", "Xiaomi RC001 / RC003 Bluetooth Voice Remote"))
-                        .font(.system(size: 13.5, weight: .semibold))
-                        .foregroundStyle(DesignTokens.textPrimary)
-                    Text(L10n.tr(
-                        "自动接管 BLE ATVV 16kHz 语音流与 HID 全按键自定义映射",
-                        "BLE ATVV 16kHz voice stream & full HID button remapping"
-                    ))
-                    .font(DesignTokens.fontCaption)
-                    .foregroundStyle(DesignTokens.textTertiary)
-                }
-                Spacer()
-                HStack(spacing: 8) {
-                    Text(L10n.tr("启用按键映射", "Button Mapping"))
-                        .font(DesignTokens.fontCaption)
-                        .foregroundStyle(DesignTokens.textSecondary)
-                    Toggle("", isOn: Binding(
-                        get: { coordinator.config.remoteMappingEnabled },
-                        set: { value in coordinator.mutateConfig { $0.remoteMappingEnabled = value } }
-                    ))
-                    .labelsHidden()
-                    .toggleStyle(.switch)
-                    .controlSize(.small)
-                }
-            }
-
-            HStack(spacing: 10) {
-                if coordinator.remoteBLEState.showsDeviceStatus {
-                    metricTile(
-                        icon: "dot.radiowaves.left.and.right",
-                        label: "蓝牙语音通道",
-                        value: coordinator.remoteBLEState.statusText,
-                        state: coordinator.remoteBLEState.isReady ? .active : .warning
-                    )
-                }
-                metricTile(
-                    icon: "square.grid.3x3",
-                    label: L10n.tr("HID 按键通道", "HID Buttons"),
-                    value: coordinator.remoteHIDStatus,
-                    state: coordinator.remoteHIDReady ? .active : .idle
-                )
-                metricTile(
-                    icon: "battery.100",
-                    label: L10n.tr("设备电量", "Battery"),
-                    value: coordinator.remoteBatteryPercent.map { "\($0)%" } ?? L10n.tr("连接后读取", "Pending"),
-                    state: {
-                        guard let bat = coordinator.remoteBatteryPercent else { return .idle }
-                        return bat > 20 ? .active : .warning
-                    }()
-                )
-            }
-            .padding(.top, 4)
-
-            if !coordinator.activeRemoteButtons.isEmpty {
-                HStack(spacing: 8) {
-                    Text(L10n.tr("实时按键监测", "Pressed"))
-                        .font(DesignTokens.fontCaption)
-                        .foregroundStyle(DesignTokens.textSecondary)
-                    ForEach(Array(coordinator.activeRemoteButtons), id: \.id) { button in
-                        KeyCapBadge(text: button.displayName, emphasized: true)
-                    }
-                    Spacer()
-                }
-                .padding(.top, 4)
-            }
-        }
-    }
-
-    // MARK: - 合并后的游戏手柄卡片（未启用时自动收起全部子项）
+    // MARK: - 游戏手柄（按连接动态展开，未连接时默认收起）
 
     private var unifiedGamepadCard: some View {
-        InsetGroupCard(title: L10n.tr("游戏手柄", "Game Controllers")) {
+        let shouldExpandDetails = coordinator.config.gamepad.enabled &&
+            (!coordinator.connectedGamepads.isEmpty || showOfflineGamepadOptions)
+
+        return InsetGroupCard(title: L10n.tr("游戏手柄（可选支持）", "Game Controllers (Optional)")) {
             HStack(spacing: 12) {
                 IconBadgeTile(
                     systemImage: "gamecontroller",
-                    highlighted: coordinator.config.gamepad.enabled && !coordinator.connectedGamepads.isEmpty,
+                    highlighted: coordinator.shouldShowGamepadInUI,
                     size: 34
                 )
                 VStack(alignment: .leading, spacing: 2) {
@@ -135,14 +62,33 @@ struct DevicesWorkspaceView: View {
                     .font(.system(size: 13.5, weight: .semibold))
                     .foregroundStyle(DesignTokens.textPrimary)
 
-                    Text(L10n.tr(
-                        "支持后台事件监听、PS5 触控板按键及双摇杆模拟鼠标与滚轮",
-                        "Background input monitoring, PS5 touchpad click & dual-stick mouse/scroll"
-                    ))
+                    Text(
+                        coordinator.connectedGamepads.isEmpty
+                            ? L10n.tr(
+                                "仅作为可选设备支持；连接手柄后自动接入并在首页显示按键分配",
+                                "Optional device support; appears in Profiles automatically once connected"
+                            )
+                            : L10n.tr(
+                                "支持后台事件监听、PS5 触控板按键及双摇杆模拟鼠标与滚轮",
+                                "Background input monitoring, PS5 touchpad click & dual-stick mouse/scroll"
+                            )
+                    )
                     .font(DesignTokens.fontCaption)
                     .foregroundStyle(DesignTokens.textTertiary)
                 }
                 Spacer(minLength: 12)
+                if coordinator.connectedGamepads.isEmpty && coordinator.config.gamepad.enabled {
+                    Button(
+                        showOfflineGamepadOptions
+                            ? L10n.tr("收起设置", "Hide Options")
+                            : L10n.tr("摇杆设置", "Stick Options")
+                    ) {
+                        withAnimation(.easeInOut(duration: 0.18)) {
+                            showOfflineGamepadOptions.toggle()
+                        }
+                    }
+                    .buttonStyle(CleanButtonStyle(variant: .ghost))
+                }
                 HStack(spacing: 8) {
                     Text(L10n.tr("启用手柄映射", "Enable Gamepad"))
                         .font(DesignTokens.fontCaption)
@@ -163,7 +109,7 @@ struct DevicesWorkspaceView: View {
             .padding(.horizontal, 14)
             .padding(.vertical, 12)
 
-            if coordinator.config.gamepad.enabled {
+            if shouldExpandDetails {
                 HairlineDivider(leadingInset: 14)
 
                 // 在线手柄列表或等待连接状态
@@ -313,7 +259,7 @@ struct DevicesWorkspaceView: View {
                 permissionCard(
                     icon: "keyboard.badge.eye",
                     title: L10n.tr("输入监控", "Input Monitoring"),
-                    subtitle: L10n.tr("拦截遥控器原生键值与监听修饰键", "Read raw HID reports & modifier keys"),
+                    subtitle: L10n.tr("读取遥控器 HID 键值与监听键盘修饰键", "Read remote HID inputs & monitor modifier keys"),
                     granted: coordinator.permissions.inputMonitoring
                 ) {
                     PermissionMonitor.requestInputMonitoringPrompt()
@@ -333,7 +279,7 @@ struct DevicesWorkspaceView: View {
                 permissionCard(
                     icon: "antenna.radiowaves.left.and.right",
                     title: L10n.tr("蓝牙访问", "Bluetooth"),
-                    subtitle: L10n.tr("连接小米遥控器 BLE 语音传输通道", "Connect Xiaomi BLE voice stream"),
+                    subtitle: L10n.tr("连接蓝牙遥控器与 BLE 语音传输通道", "Connect Bluetooth remotes & BLE voice stream"),
                     granted: coordinator.permissions.bluetooth == .allowedAlways
                 ) {
                     PermissionMonitor.openPrivacyPane("Privacy_Bluetooth")
@@ -351,40 +297,6 @@ struct DevicesWorkspaceView: View {
                 }
             }
         }
-    }
-
-    private func metricTile(
-        icon: String,
-        label: String,
-        value: String,
-        state: StatusDot.State
-    ) -> some View {
-        VStack(alignment: .leading, spacing: 6) {
-            HStack(spacing: 5) {
-                Image(systemName: icon)
-                    .font(.system(size: 11, weight: .medium))
-                    .foregroundStyle(DesignTokens.textTertiary)
-                Text(label)
-                    .font(DesignTokens.fontCaption)
-                    .foregroundStyle(DesignTokens.textTertiary)
-            }
-            HStack(spacing: 6) {
-                StatusDot(state: state)
-                Text(value)
-                    .font(DesignTokens.fontBodyMedium)
-                    .foregroundStyle(DesignTokens.textPrimary)
-                    .lineLimit(1)
-            }
-        }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 10)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(DesignTokens.subtleSurface)
-        .clipShape(RoundedRectangle(cornerRadius: DesignTokens.radiusSM, style: .continuous))
-        .overlay(
-            RoundedRectangle(cornerRadius: DesignTokens.radiusSM, style: .continuous)
-                .strokeBorder(DesignTokens.border.opacity(0.75), lineWidth: 1)
-        )
     }
 
     private func permissionCard(

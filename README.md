@@ -12,18 +12,22 @@
 
 1. **多按键方案与可视化悬浮切换（HUD）**
    - 自适应多行方案卡片网格，支持创建、编辑、删除多个映射方案；子方案自动继承默认方案并可按单键独立覆写。
+   - **按已连接设备与布局动态驱动首页按键分配**：自动识别已接入的遥控器型号（如 Apple Siri Remote 第 1 代触控面无方向键款 / 第 2·3 代方向环款、Chrome / Chromecast 语音遥控器、小米遥控器），未能识别时支持手动切换布局方案，直接决定首页展示的快捷键分组，且按遥控器布局**独立记忆**全局切方案键；游戏手柄仅作为可选设备种类，在连接手柄后自动展示。
+   - **Apple 触控面滑动手势**：支持第 1/2/3 代 Siri Remote 触控表面四向轻扫手势映射与触控平滑滚动页面两种模式，无需私有接口即可将轻扫映射到任意快捷键或 HUD 切方案导航。
    - 支持遥控器或手柄全局切方案键，按下后在当前活动屏幕居中弹出纵向输入法风格的非抢焦悬浮窗口（HUD），支持连按循环、方向键选择与自动收起。
    - 支持前台应用自动切换：为方案绑定一个或多个 macOS 应用，切换至目标软件时自动启用对应方案，切出后恢复默认方案。
    - 每个按键均支持单击、双击、长按三类手势与按住连发，可绑定自定义快捷键、系统/窗口/媒体/鼠标预设、启动指定应用、切换方案或触发语音输入。
 
 2. **扩展语音输入桥接与全修饰键监测**
-   - 支持小米蓝牙语音遥控器（RC001 / RC003）BLE ATVV 16 kHz IMA-ADPCM 实时语音解码，并将音频写入虚拟声卡（如 `MiRemoteV 2ch`、`BlackHole 2ch`），不篡改系统默认输入/输出设备。
+   - 支持小米（RC001 / RC003）与 Chrome / Chromecast 语音遥控器 BLE ATVV 16 kHz / 8 kHz IMA-ADPCM 实时语音解码（8 kHz 自动上采样至 16 kHz），并将音频写入虚拟声卡（如 `MiRemoteV 2ch`、`BlackHole 2ch`），不篡改系统默认输入/输出设备；Apple Siri Remote 等遥控器的语音键也可直接绑定为 Mac 麦克风语音触发键。
    - 语音触发键与物理键盘监听完整覆盖全部 9 颗独立修饰键（`Fn`、`左/右 Command`、`左/右 Option`、`左/右 Control`、`左/右 Shift`）、多修饰键组合（如 `左⌃ + 左⇧`）及任意录制快捷键。
    - 支持「按住说话 (Hold)」与「点按切换 (Typeless / 豆包免按)」两种触发模式，同时支持本机麦克风直通与手柄按键触发语音。
 
-3. **遥控器与游戏手柄一体化接入**
+3. **多遥控器与可选游戏手柄接入**
+   - **Apple Siri Remote**：支持第 1 代触控面款（无上下左右实体方向键）与第 2/3 代方向环款（含上下左右方向环、中心确认、返回、TV 主页、播放/暂停、Siri、静音与音量键），自动按硬件型号识别对应布局。
+   - **Chrome / Chromecast 语音遥控器**：支持方向键、Select、返回、主页、Google 语音键、YouTube / Netflix / 信源切换、电源、静音与音量键及 BLE ATVV 语音通道。
    - **小米蓝牙语音遥控器（RC001 / RC003）**：BLE 语音通道 + IOHID 原始报告（兼容 macOS 27 双回调去重与设备级键位中和，退出自动恢复）。
-   - **游戏手柄**：基于原生 `GameController` 框架支持后台全局响应，自动识别 Xbox（Series / One / Elite）、PS5 DualSense（含触控板按键）、PS4 DualShock 等标准蓝牙/USB 手柄，内置左摇杆控制鼠标指针与右摇杆像素级平滑滚动（未启用手柄映射时自动折叠子项）。
+   - **游戏手柄（可选支持）**：基于原生 `GameController` 框架支持后台全局响应，接入 Xbox（Series / One / Elite）、PS5 DualSense（含触控板按键）、PS4 DualShock 等手柄后自动出现在首页与侧边栏中（未连接时默认不展示），内置左摇杆控制鼠标指针与右摇杆像素级平滑滚动。
 
 4. **外观、多语言与 GitHub Releases 更新**
    - 支持「跟随系统 / 浅色 / 深色」三种外观模式实时切换；菜单栏左键与右键单击统一弹出状态与方案菜单。
@@ -36,8 +40,8 @@
 - **编译环境**：Swift 6.0+（Xcode Command Line Tools）
 - **虚拟声卡驱动（语音输入必需）**：需在系统中安装 `MiRemoteV 2ch` 或 `BlackHole 2ch`，并在豆包、微信输入法、Typeless 等语音工具中将该虚拟声卡设为麦克风输入源。
 - **系统权限**：
-  - **蓝牙**：连接小米遥控器 BLE 语音通道。
-  - **输入监控（Input Monitoring）**：读取遥控器原始 HID 报告与监测物理键盘修饰键。
+  - **蓝牙**：连接蓝牙语音遥控器及 BLE 语音通道。
+  - **输入监控（Input Monitoring）**：读取遥控器原始 HID 报告/事件与监测物理键盘修饰键。
   - **辅助功能（Accessibility）**：向目标应用注入自定义快捷键、组合修饰键与模拟鼠标/滚轮事件。
   - **麦克风（可选）**：仅在启用本机麦克风直通或手柄触发语音时需要。
 - **已知限制**：应用采用固定标识符（`cn.trah.KeyBridge`）本地签名以保持 macOS TCC 权限稳定；首次在未公证环境下打开 Release 构建包时，如遇系统拦截可在「系统设置 → 隐私与安全性」中点击「仍要打开」或执行 `xattr -dr com.apple.quarantine /Applications/KeyBridge.app`。
@@ -66,6 +70,12 @@ open dist/KeyBridge.app
 打包完成后产物位于：
 - `dist/KeyBridge.app`：可直接拖入 `/Applications` 运行的应用包
 - `dist/KeyBridge-macos-<arch>.zip`：可直接上传至 GitHub Releases 供应用内自动更新识别的归档包
+
+### 方式三：GitHub Actions 自动构建与发布 Release
+
+仓库已内置 [CI 工作流](.github/workflows/ci.yml) 与 [Release 发布工作流](.github/workflows/release.yml)：
+- 推送或向 `main` 提交 PR 时，自动运行 `swift test --parallel` 并验证 `arm64` / `x86_64` 双架构打包签名。
+- 推送语义化版本标签（例如 `git tag v1.1.0 && git push origin v1.1.0`）或在 GitHub Actions 页面手动触发 `Release` 工作流时，自动构建并发布包含 `KeyBridge-macos-arm64.zip`、`KeyBridge-macos-x86_64.zip` 与 `SHA256SUMS.txt` 的 GitHub Release。
 
 ## 配置与日志路径
 
