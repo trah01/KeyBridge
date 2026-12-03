@@ -68,17 +68,14 @@ struct ConfigPersistenceTests {
         #expect(reloaded.profiles[0].remoteBindings[.youtube]?.singleClick == .preset(.newTab))
 
         // 验证 v2 旧配置文件加载时自动补齐新按钮默认映射且不丢失旧设置
-        let rawData = try JSONEncoder().encode(AppConfig.makeDefault())
+        var legacySource = AppConfig.makeDefault()
+        legacySource.profiles[0].remoteBindings.removeValue(forKey: .playPause)
+        legacySource.profiles[0].remoteBindings.removeValue(forKey: .siriOrVoice)
+        legacySource.profiles[0].remoteBindings.removeValue(forKey: .swipeUp)
+        let rawData = try JSONEncoder().encode(legacySource)
         var json = try #require(try JSONSerialization.jsonObject(with: rawData) as? [String: Any])
         json["schemaVersion"] = 2
         json.removeValue(forKey: "remote")
-        var profiles = try #require(json["profiles"] as? [[String: Any]])
-        var defaultRemoteBindings = try #require(profiles[0]["remoteBindings"] as? [String: Any])
-        defaultRemoteBindings.removeValue(forKey: RemoteButton.playPause.rawValue)
-        defaultRemoteBindings.removeValue(forKey: RemoteButton.siriOrVoice.rawValue)
-        defaultRemoteBindings.removeValue(forKey: RemoteButton.swipeUp.rawValue)
-        profiles[0]["remoteBindings"] = defaultRemoteBindings
-        json["profiles"] = profiles
 
         let legacyData = try JSONSerialization.data(withJSONObject: json)
         let migrated = try JSONDecoder().decode(AppConfig.self, from: legacyData)
