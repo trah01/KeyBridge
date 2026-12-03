@@ -140,6 +140,28 @@ struct RemoteTouchSwipeRecognizer {
         return (scrollX, scrollY)
     }
 
+    mutating func mouseMoveDelta(x: Float, y: Float, sensitivity: Double) -> (deltaX: Double, deltaY: Double)? {
+        if x == 0 && y == 0 {
+            previousTouch = nil
+            return nil
+        }
+        guard let prev = previousTouch else {
+            previousTouch = (x, y)
+            return nil
+        }
+
+        let dx = Double(x - prev.x)
+        let dy = Double(y - prev.y)
+        previousTouch = (x, y)
+
+        let clampedSensitivity = max(1, min(10, sensitivity))
+        let moveX = dx * clampedSensitivity * 34.0
+        // MicroGamepad Y 轴向上为正，CoreGraphics 光标 Y 轴向下为正。
+        let moveY = -dy * clampedSensitivity * 34.0
+        guard abs(moveX) >= 0.4 || abs(moveY) >= 0.4 else { return nil }
+        return (moveX, moveY)
+    }
+
     mutating func reset() -> [RemoteTouchEdge] {
         previousTouch = nil
         guard let active = activeSwipe else { return [] }

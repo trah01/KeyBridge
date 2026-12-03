@@ -32,6 +32,8 @@ final class AppCoordinator: ObservableObject {
     @Published var voiceEnvironment: VoiceEnvironmentSnapshot = .capture()
 
     @Published var permissions: PermissionSnapshot = .initial
+    @Published var isMouseModeActive: Bool = false
+    @Published var keybindingsNotice: (message: String, isError: Bool)? = nil
 
     let settingsStore: SettingsStore
     let hudController = HUDWindowController()
@@ -44,7 +46,7 @@ final class AppCoordinator: ObservableObject {
     private let gamepadMonitor = GamepadMonitor()
     private let stickEngine = AnalogStickEngine()
     private let frontmostMonitor = FrontmostAppMonitor()
-    private let actionExecutor = ActionExecutor()
+    let actionExecutor = ActionExecutor()
     let voiceCoordinator = VoiceCoordinator()
 
     private var permissionTimer: Timer?
@@ -101,6 +103,7 @@ final class AppCoordinator: ObservableObject {
         applyRemoteHIDPipeline()
         gamepadMonitor.start()
         frontmostMonitor.start()
+        startKeybindingsWatcher()
         if let front = frontmostMonitor.currentApp {
             frontmostApp = front
             handleFrontmostAppChanged(front, showToast: false)
@@ -140,6 +143,7 @@ final class AppCoordinator: ObservableObject {
         }
         wakeObservers.removeAll()
         setKeyListening(false)
+        stopKeybindingsWatcher()
         hudController.dismiss()
         actionExecutor.cancelAll()
         frontmostMonitor.stop()
@@ -392,6 +396,8 @@ final class AppCoordinator: ObservableObject {
         actionExecutor.onActivateProfile = { [weak self] id in self?.selectProfileManually(id, showHUD: true) }
         actionExecutor.onVoiceHoldChanged = { [weak self] _, pressed in self?.voiceCoordinator.gamepadVoiceHoldChanged(pressed: pressed) }
         actionExecutor.onVoiceToggle = { [weak self] in self?.voiceCoordinator.gamepadVoiceToggle() }
+        actionExecutor.onMouseModeChanged = { [weak self] enabled in self?.handleMouseModeChanged(enabled) }
+        actionExecutor.onLeftDragStateChanged = { [weak self] held in self?.handleLeftDragStateChanged(held) }
         actionExecutor.onHUDNavigationIntercept = { [weak self] control, phase in
             guard let self, self.hudController.isInteractiveSwitcherVisible else { return false }
             guard phase == .press else { return true }

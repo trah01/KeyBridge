@@ -1,3 +1,4 @@
+import CoreGraphics
 import Foundation
 
 enum ButtonTrigger: String, CaseIterable, Codable, Identifiable, Hashable {
@@ -12,154 +13,6 @@ enum ButtonTrigger: String, CaseIterable, Codable, Identifiable, Hashable {
         case .singleClick: return L10n.tr("单击", "Single Click")
         case .doubleClick: return L10n.tr("双击", "Double Click")
         case .longPress: return L10n.tr("长按", "Long Press")
-        }
-    }
-}
-
-enum PresetActionCategory: String, CaseIterable, Identifiable {
-    case navigation = "导航与编辑"
-    case windowAndApp = "窗口与系统"
-    case media = "媒体与音量"
-    case mouseAndScroll = "鼠标与滚动"
-
-    var id: String { rawValue }
-
-    var displayName: String {
-        switch self {
-        case .navigation: return L10n.tr("导航与编辑", "Navigation & Edit")
-        case .windowAndApp: return L10n.tr("窗口与系统", "Window & System")
-        case .media: return L10n.tr("媒体与音量", "Media & Volume")
-        case .mouseAndScroll: return L10n.tr("鼠标与滚动", "Mouse & Scroll")
-        }
-    }
-}
-
-enum PresetAction: String, CaseIterable, Codable, Identifiable, Hashable {
-    case arrowUp, arrowDown, arrowLeft, arrowRight
-    case returnKey, escape, deleteBackward, space, tab
-    case copy, paste, cut, undo, redo, selectAll, save, find
-    case appSwitcher, showDesktop, missionControl, spaceLeft, spaceRight
-    case closeWindow, newTab, previousTab, nextTab, toggleFullScreen, screenshot
-    case volumeUp, volumeDown, volumeMute, playPause, nextTrack, previousTrack
-    case scrollUp, scrollDown, pageUp, pageDown
-    case mouseLeftClick, mouseRightClick
-
-    var id: String { rawValue }
-
-    var category: PresetActionCategory {
-        switch self {
-        case .arrowUp, .arrowDown, .arrowLeft, .arrowRight,
-             .returnKey, .escape, .deleteBackward, .space, .tab,
-             .copy, .paste, .cut, .undo, .redo, .selectAll, .save, .find:
-            return .navigation
-        case .appSwitcher, .showDesktop, .missionControl, .spaceLeft, .spaceRight,
-             .closeWindow, .newTab, .previousTab, .nextTab, .toggleFullScreen, .screenshot:
-            return .windowAndApp
-        case .volumeUp, .volumeDown, .volumeMute, .playPause, .nextTrack, .previousTrack:
-            return .media
-        case .scrollUp, .scrollDown, .pageUp, .pageDown, .mouseLeftClick, .mouseRightClick:
-            return .mouseAndScroll
-        }
-    }
-
-    var displayName: String {
-        switch self {
-        case .arrowUp: return L10n.tr("方向上 (↑)", "Up Arrow (↑)")
-        case .arrowDown: return L10n.tr("方向下 (↓)", "Down Arrow (↓)")
-        case .arrowLeft: return L10n.tr("方向左 (←)", "Left Arrow (←)")
-        case .arrowRight: return L10n.tr("方向右 (→)", "Right Arrow (→)")
-        case .returnKey: return L10n.tr("回车 (Return)", "Return")
-        case .escape: return L10n.tr("返回 / Esc", "Escape")
-        case .deleteBackward: return L10n.tr("退格 (Delete)", "Backspace (⌫)")
-        case .space: return L10n.tr("空格 (Space)", "Space")
-        case .tab: return L10n.tr("制表 (Tab)", "Tab")
-        case .copy: return L10n.tr("复制 (⌘C)", "Copy (⌘C)")
-        case .paste: return L10n.tr("粘贴 (⌘V)", "Paste (⌘V)")
-        case .cut: return L10n.tr("剪切 (⌘X)", "Cut (⌘X)")
-        case .undo: return L10n.tr("撤销 (⌘Z)", "Undo (⌘Z)")
-        case .redo: return L10n.tr("重做 (⇧⌘Z)", "Redo (⇧⌘Z)")
-        case .selectAll: return L10n.tr("全选 (⌘A)", "Select All (⌘A)")
-        case .save: return L10n.tr("保存 (⌘S)", "Save (⌘S)")
-        case .find: return L10n.tr("查找 (⌘F)", "Find (⌘F)")
-        case .appSwitcher: return L10n.tr("切换应用 (⌘Tab)", "App Switcher (⌘Tab)")
-        case .showDesktop: return L10n.tr("显示桌面", "Show Desktop")
-        case .missionControl: return L10n.tr("调度中心", "Mission Control")
-        case .spaceLeft: return L10n.tr("左侧桌面", "Previous Space")
-        case .spaceRight: return L10n.tr("右侧桌面", "Next Space")
-        case .closeWindow: return L10n.tr("关闭标签/窗口 (⌘W)", "Close Tab/Window (⌘W)")
-        case .newTab: return L10n.tr("新建标签页 (⌘T)", "New Tab (⌘T)")
-        case .previousTab: return L10n.tr("上一标签页 (⇧⌘[)", "Previous Tab (⇧⌘[)")
-        case .nextTab: return L10n.tr("下一标签页 (⇧⌘])", "Next Tab (⇧⌘])")
-        case .toggleFullScreen: return L10n.tr("切换全屏 (⌃⌘F)", "Full Screen (⌃⌘F)")
-        case .screenshot: return L10n.tr("截屏 (⇧⌘4)", "Screenshot (⇧⌘4)")
-        case .volumeUp: return L10n.tr("音量增", "Volume Up")
-        case .volumeDown: return L10n.tr("音量减", "Volume Down")
-        case .volumeMute: return L10n.tr("静音", "Mute")
-        case .playPause: return L10n.tr("播放 / 暂停", "Play / Pause")
-        case .nextTrack: return L10n.tr("下一曲", "Next Track")
-        case .previousTrack: return L10n.tr("上一曲", "Previous Track")
-        case .scrollUp: return L10n.tr("向上滚动", "Scroll Up")
-        case .scrollDown: return L10n.tr("向下滚动", "Scroll Down")
-        case .pageUp: return L10n.tr("向上翻页", "Page Up")
-        case .pageDown: return L10n.tr("向下翻页", "Page Down")
-        case .mouseLeftClick: return L10n.tr("鼠标左键点击", "Left Click")
-        case .mouseRightClick: return L10n.tr("鼠标右键点击", "Right Click")
-        }
-    }
-
-    var shortLabel: String {
-        switch self {
-        case .arrowUp: return "↑"
-        case .arrowDown: return "↓"
-        case .arrowLeft: return "←"
-        case .arrowRight: return "→"
-        case .returnKey: return "Return"
-        case .escape: return "Esc"
-        case .deleteBackward: return "⌫"
-        case .space: return "Space"
-        case .tab: return "Tab"
-        case .copy: return "⌘C"
-        case .paste: return "⌘V"
-        case .cut: return "⌘X"
-        case .undo: return "⌘Z"
-        case .redo: return "⇧⌘Z"
-        case .selectAll: return "⌘A"
-        case .save: return "⌘S"
-        case .find: return "⌘F"
-        case .appSwitcher: return "⌘Tab"
-        case .showDesktop: return L10n.tr("显示桌面", "Desktop")
-        case .missionControl: return L10n.tr("调度中心", "Mission Ctrl")
-        case .spaceLeft: return L10n.tr("左桌面", "Space ←")
-        case .spaceRight: return L10n.tr("右桌面", "Space →")
-        case .closeWindow: return "⌘W"
-        case .newTab: return "⌘T"
-        case .previousTab: return L10n.tr("上一标签", "Prev Tab")
-        case .nextTab: return L10n.tr("下一标签", "Next Tab")
-        case .toggleFullScreen: return L10n.tr("全屏", "Fullscreen")
-        case .screenshot: return L10n.tr("截屏", "Screenshot")
-        case .volumeUp: return L10n.tr("音量+", "Vol+")
-        case .volumeDown: return L10n.tr("音量−", "Vol−")
-        case .volumeMute: return L10n.tr("静音", "Mute")
-        case .playPause: return L10n.tr("播放/暂停", "Play/Pause")
-        case .nextTrack: return L10n.tr("下一曲", "Next")
-        case .previousTrack: return L10n.tr("上一曲", "Prev")
-        case .scrollUp: return L10n.tr("上滚", "Scroll ↑")
-        case .scrollDown: return L10n.tr("下滚", "Scroll ↓")
-        case .pageUp: return L10n.tr("上翻页", "PgUp")
-        case .pageDown: return L10n.tr("下翻页", "PgDn")
-        case .mouseLeftClick: return L10n.tr("左键", "Left Click")
-        case .mouseRightClick: return L10n.tr("右键", "Right Click")
-        }
-    }
-
-    var allowsRepeat: Bool {
-        switch self {
-        case .arrowUp, .arrowDown, .arrowLeft, .arrowRight,
-             .deleteBackward, .volumeUp, .volumeDown,
-             .scrollUp, .scrollDown, .pageUp, .pageDown:
-            return true
-        default:
-            return false
         }
     }
 }
@@ -180,6 +33,10 @@ enum MappedAction: Codable, Equatable, Hashable {
     case switchProfile
     case activateProfile(UUID)
     case triggerVoice
+    case mouseClick(MouseClickAction)
+    case mouseScroll(MouseScrollAction)
+    case actionSequence(ActionSequence)
+    case toggleMouseMode
 
     var isConfigured: Bool {
         self != .none
@@ -189,7 +46,39 @@ enum MappedAction: Codable, Equatable, Hashable {
         switch self {
         case .preset(let preset): return preset.allowsRepeat
         case .shortcut(let shortcut): return shortcut.isRepeatableNavigationKey
-        case .none, .openApp, .switchProfile, .activateProfile, .triggerVoice: return false
+        case .mouseScroll: return true
+        case .none, .openApp, .switchProfile, .activateProfile, .triggerVoice,
+             .mouseClick, .actionSequence, .toggleMouseMode:
+            return false
+        }
+    }
+
+    /// 60Hz 连续光标移动方向（仅对光标方向预设生效）。
+    var continuousCursorVector: (dx: CGFloat, dy: CGFloat)? {
+        if case .preset(let preset) = self {
+            return preset.continuousCursorVector
+        }
+        return nil
+    }
+
+    /// 60Hz 连续平滑滚动配置（适用于平滑滚动预设与自定义平滑滚轮动作）。
+    var continuousSmoothScroll: MouseScrollAction? {
+        switch self {
+        case .preset(let preset):
+            return preset.smoothScrollSpec
+        case .mouseScroll(let scroll) where scroll.mode == .smoothPixel:
+            return scroll
+        default:
+            return nil
+        }
+    }
+
+    var isEmphasizedBadge: Bool {
+        switch self {
+        case .switchProfile, .triggerVoice, .toggleMouseMode:
+            return true
+        default:
+            return false
         }
     }
 
@@ -210,6 +99,14 @@ enum MappedAction: Codable, Equatable, Hashable {
             return L10n.tr("切至 \(name)", "Switch to \(name)")
         case .triggerVoice:
             return L10n.tr("语音输入", "Voice Input")
+        case .mouseClick(let click):
+            return click.summary
+        case .mouseScroll(let scroll):
+            return scroll.summary
+        case .actionSequence(let sequence):
+            return sequence.summary
+        case .toggleMouseMode:
+            return L10n.tr("虚拟鼠标模式", "Mouse Mode")
         }
     }
 }
@@ -249,6 +146,10 @@ struct ButtonGestureBinding: Codable, Equatable, Hashable {
     var isEmpty: Bool {
         singleClick == .none && doubleClick == .none && longPress == .none
     }
+
+    func containsAction(_ predicate: (MappedAction) -> Bool) -> Bool {
+        predicate(singleClick) || predicate(doubleClick) || predicate(longPress)
+    }
 }
 
 struct MappingProfile: Codable, Equatable, Identifiable {
@@ -284,10 +185,15 @@ struct MappingProfile: Codable, Equatable, Identifiable {
         "chevron.left.forwardslash.chevron.right",
         "play.rectangle",
         "safari",
+        "cursorarrow.click.2",
+        "macwindow",
+        "tv",
+        "film",
         "doc.text",
         "terminal",
         "music.note",
         "gamecontroller",
+        "slider.horizontal.3",
         "sparkles",
     ]
 }

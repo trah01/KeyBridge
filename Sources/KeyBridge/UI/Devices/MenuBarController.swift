@@ -93,6 +93,16 @@ final class MenuBarController: NSObject, NSMenuDelegate {
         voiceStatus.image = NSImage(systemSymbolName: "waveform", accessibilityDescription: nil)
         menu.addItem(voiceStatus)
 
+        let mouseModeItem = NSMenuItem(
+            title: L10n.tr("虚拟鼠标模式", "Virtual Mouse Mode"),
+            action: #selector(toggleMouseModeAction),
+            keyEquivalent: ""
+        )
+        mouseModeItem.target = self
+        mouseModeItem.state = coordinator.isMouseModeActive ? .on : .off
+        mouseModeItem.image = NSImage(systemSymbolName: "cursorarrow.motionlines", accessibilityDescription: nil)
+        menu.addItem(mouseModeItem)
+
         menu.addItem(.separator())
 
         let profileHeader = NSMenuItem(title: L10n.tr("切换按键方案", "Switch Profile"), action: nil, keyEquivalent: "")
@@ -114,6 +124,15 @@ final class MenuBarController: NSObject, NSMenuDelegate {
         }
 
         menu.addItem(.separator())
+
+        let openConfigItem = NSMenuItem(
+            title: L10n.tr("打开按键配置文件 (keybindings.json)", "Open Keybindings File…"),
+            action: #selector(openKeybindingsFileAction),
+            keyEquivalent: ""
+        )
+        openConfigItem.target = self
+        openConfigItem.image = NSImage(systemSymbolName: "doc.text", accessibilityDescription: nil)
+        menu.addItem(openConfigItem)
 
         let reconnectItem = NSMenuItem(
             title: L10n.tr("重新连接遥控器", "Reconnect Remote"),
@@ -174,6 +193,14 @@ final class MenuBarController: NSObject, NSMenuDelegate {
     @objc private func selectProfileFromMenu(_ sender: NSMenuItem) {
         guard let id = sender.representedObject as? UUID else { return }
         coordinator.selectProfileManually(id, showHUD: true)
+    }
+
+    @objc private func toggleMouseModeAction() {
+        coordinator.toggleMouseMode()
+    }
+
+    @objc private func openKeybindingsFileAction() {
+        coordinator.openKeybindingsFile()
     }
 
     @objc private func reconnectAction() {

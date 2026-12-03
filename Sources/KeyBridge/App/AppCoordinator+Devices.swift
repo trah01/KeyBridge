@@ -1,3 +1,4 @@
+import CoreGraphics
 import Foundation
 
 /// 在线遥控器与手柄设备聚合、布局自动识别结果及首页可展示设备表面计算。
@@ -128,6 +129,16 @@ extension AppCoordinator {
                 sensitivity: config.remote.touchpadScrollSensitivity
             ) {
                 KeyInjector.postSmoothScroll(deltaY: delta.deltaY, deltaX: delta.deltaX)
+            }
+        case .mouseCursor:
+            cancelActiveTouchSwipe()
+            guard !keyListen.isListening else { return }
+            if let delta = touchSwipeRecognizer.mouseMoveDelta(
+                x: x,
+                y: y,
+                sensitivity: config.remote.touchpadScrollSensitivity
+            ) {
+                KeyInjector.postMouseMove(deltaX: CGFloat(delta.deltaX), deltaY: CGFloat(delta.deltaY))
             }
         case .directionalSwipe:
             let edges = touchSwipeRecognizer.updateSwipe(x: x, y: y)

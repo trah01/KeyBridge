@@ -87,6 +87,11 @@ struct ProfilesWorkspaceView: View {
                 ScrollView {
                     VStack(alignment: .leading, spacing: DesignTokens.spacingLG) {
                         profileGridSection
+                        KeybindingsConfigCard(
+                            coordinator: coordinator,
+                            selectedProfile: selectedProfile,
+                            editingProfileID: $editingProfileID
+                        )
                         ProfileSwitcherSettingsCard(
                             coordinator: coordinator,
                             activeRemoteLayout: selectedSurface.remotePreset ?? coordinator.primaryRemoteLayout
@@ -148,14 +153,14 @@ struct ProfilesWorkspaceView: View {
             }
         }
         .sheet(isPresented: $showCreateSheet) {
-            ProfileEditorSheet(existingProfile: nil) { name, icon, apps in
-                let created = coordinator.addProfile(name: name, iconName: icon, boundApps: apps)
+            ProfileEditorSheet(existingProfile: nil) { name, icon, apps, template in
+                let created = coordinator.addProfile(name: name, iconName: icon, boundApps: apps, template: template)
                 editingProfileID = created.id
             }
             .preferredColorScheme(coordinator.config.appearanceMode.colorScheme)
         }
         .sheet(isPresented: $showEditSheet) {
-            ProfileEditorSheet(existingProfile: selectedProfile) { name, icon, apps in
+            ProfileEditorSheet(existingProfile: selectedProfile) { name, icon, apps, _ in
                 var copy = selectedProfile
                 copy.name = name
                 copy.iconName = icon

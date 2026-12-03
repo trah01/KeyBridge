@@ -50,15 +50,17 @@ struct RemoteButtonGroup: Equatable, Identifiable {
 enum AppleTouchpadMode: String, CaseIterable, Codable, Identifiable, Hashable {
     case directionalSwipe = "directional_swipe"
     case smoothScroll = "smooth_scroll"
+    case mouseCursor = "mouse_cursor"
     case off = "off"
 
     var id: String { rawValue }
 
     var displayName: String {
         switch self {
-        case .directionalSwipe: return L10n.tr("四向轻扫手势", "4-Way Swipe")
-        case .smoothScroll: return L10n.tr("平滑滚动页面", "Smooth Scroll")
-        case .off: return L10n.tr("关闭滑动", "Off")
+        case .directionalSwipe: return L10n.tr("四向轻扫", "4-Way Swipe")
+        case .smoothScroll: return L10n.tr("平滑滚动", "Smooth Scroll")
+        case .mouseCursor: return L10n.tr("移动光标", "Mouse Pointer")
+        case .off: return L10n.tr("关闭", "Off")
         }
     }
 }

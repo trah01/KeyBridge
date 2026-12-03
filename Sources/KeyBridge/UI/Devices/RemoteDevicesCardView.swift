@@ -64,7 +64,8 @@ struct RemoteDevicesCardView: View {
                     )
                 ) {
                     HStack(spacing: 10) {
-                        if coordinator.config.remote.appleTouchpadMode == .smoothScroll {
+                        if coordinator.config.remote.appleTouchpadMode == .smoothScroll ||
+                            coordinator.config.remote.appleTouchpadMode == .mouseCursor {
                             Slider(
                                 value: Binding(
                                     get: { coordinator.config.remote.touchpadScrollSensitivity },
@@ -73,7 +74,7 @@ struct RemoteDevicesCardView: View {
                                 in: 1...10,
                                 step: 1
                             )
-                            .frame(width: 100)
+                            .frame(width: 92)
                             KeyCapBadge(text: "\(Int(coordinator.config.remote.touchpadScrollSensitivity))")
                         }
                         Picker("", selection: Binding<AppleTouchpadMode>(
@@ -85,7 +86,7 @@ struct RemoteDevicesCardView: View {
                             }
                         }
                         .pickerStyle(.segmented)
-                        .frame(width: 268)
+                        .frame(width: 316)
                     }
                 }
             }

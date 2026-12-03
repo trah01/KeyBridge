@@ -15,10 +15,14 @@ Native macOS multi-profile remote & gamepad mapper and full-modifier voice input
 1. **Multi-Profile Mapping & Floating Switcher HUD**
    - Responsive multi-row profile grid supporting creation, editing, and deletion of profiles; child profiles inherit base bindings from the Default profile unless overridden per button.
    - **Device-Driven Home Key Assignments**: Automatically detects connected remote models and layouts (Apple Siri Remote 1st Gen Touch Surface without D-Pad vs. 2nd/3rd Gen Clickpad Ring, Chrome / Chromecast Voice Remote, Xiaomi RC001/RC003), with manual layout selection when a model cannot be identified automatically. The active layout directly drives available shortcut groups and stores its own independent global switch key; game controllers remain optional and appear only when connected.
-   - **Apple Touchpad Gestures**: Supports 4-way swipe actions and continuous smooth page scrolling on Siri Remote touch surfaces via standard `GameController` relative touch tracking.
+   - **Apple Touchpad Gestures**: Supports 4-way swipe actions, continuous smooth page scrolling, and direct mouse pointer control on Siri Remote touch surfaces via standard `GameController` relative touch tracking.
    - Dedicated global switch button on remotes or gamepads brings up a centered, non-activating vertical HUD switcher supporting repeated presses, D-Pad selection, and auto-dismiss.
-   - Automatic frontmost-app switching: bind one or more macOS applications to a profile to activate it automatically when focusing those apps and restore the default profile when leaving.
-   - Single-click, double-click, long-press, and hold-to-repeat gestures per control, supporting custom recorded shortcuts, system/window/media/mouse presets, app launching, profile switching, and voice input triggering.
+   - Automatic frontmost-app switching with starter templates (**SenPlayer / Split Media**, **Mouse & Web**, **Desktop & Windows**): bind one or more macOS applications to a profile to activate it automatically when focusing those apps and restore the default profile when leaving.
+   - Single-click, double-click, and long-press gestures per control supporting:
+     - **Simulated Mouse & Smooth Scroll**: 60Hz accelerated 4-way cursor movement, active-window zone jumps (Left Sidebar, Right Pane, Center, Left↔Right toggle), left/double/right/middle click, left-drag toggle, custom window-relative coordinate clicks with a 3-second cursor capture countdown, and configurable 4-way smooth pixel or line-wheel scrolling (optionally targeting a specific window pane).
+     - **Virtual Mouse Mode**: Toggle on any button to turn the D-Pad into a 60Hz mouse pointer, OK into native left-click/drag, Back into right-click, and Menu into Left↔Right pane jump.
+     - **Multi-Step Action Sequences**: Chain up to 8 steps of presets, mouse clicks/moves, scrolls, and delays (with built-in split-view recipes such as *Right Pane & Click*).
+     - **Expanded Presets**: Custom shortcuts, window tiling (Left/Right Half, Maximize, Center), pane/focus navigation (`⇧Tab`, `⌃Tab`, `⌘[`, `⌘]`), zoom, media rewind/fast-forward, display brightness, app launching, profile switching, and voice input triggering.
 
 2. **Voice Input Bridge & Full Modifier Monitoring**
    - Real-time Xiaomi (RC001 / RC003) and Chrome / Chromecast BLE ATVV 16 kHz / 8 kHz IMA-ADPCM decoding (with automatic 8 kHz to 16 kHz upsampling) streamed directly into a virtual audio device (`MiRemoteV 2ch` or `BlackHole 2ch`) without altering macOS default audio input/output devices; Siri / Assistant buttons on Apple or Chrome remotes can also trigger Mac mic voice input directly.
@@ -81,7 +85,8 @@ The repository includes [CI](.github/workflows/ci.yml) and [Release](.github/wor
 
 ## Configuration & Logs
 
-- **Configuration**: `~/Library/Application Support/KeyBridge/config.json`
+- **Standalone Keybindings Config (hand-editable, importable & exportable)**: `~/Library/Application Support/KeyBridge/keybindings.json` (auto-reloads on save, accompanied by `keybindings-reference.md`)
+- **App Preferences**: `~/Library/Application Support/KeyBridge/config.json`
 - **Runtime Log**: `~/Library/Logs/KeyBridge/runtime.log`
 
 ## License & Acknowledgements

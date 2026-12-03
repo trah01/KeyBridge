@@ -123,7 +123,8 @@ struct DeviceLayoutSelectorBar: View {
                         .font(DesignTokens.fontCaption)
                         .foregroundStyle(DesignTokens.textSecondary)
                     Spacer(minLength: 8)
-                    if coordinator.config.remote.appleTouchpadMode == .smoothScroll {
+                    if coordinator.config.remote.appleTouchpadMode == .smoothScroll ||
+                        coordinator.config.remote.appleTouchpadMode == .mouseCursor {
                         Slider(
                             value: Binding(
                                 get: { coordinator.config.remote.touchpadScrollSensitivity },
@@ -132,7 +133,7 @@ struct DeviceLayoutSelectorBar: View {
                             in: 1...10,
                             step: 1
                         )
-                        .frame(width: 110)
+                        .frame(width: 96)
                         KeyCapBadge(text: "\(Int(coordinator.config.remote.touchpadScrollSensitivity))")
                     }
                     Picker("", selection: Binding<AppleTouchpadMode>(
@@ -144,7 +145,7 @@ struct DeviceLayoutSelectorBar: View {
                         }
                     }
                     .pickerStyle(.segmented)
-                    .frame(width: 268)
+                    .frame(width: 316)
                 }
                 .padding(.horizontal, 12)
                 .padding(.vertical, 8)

@@ -150,6 +150,13 @@ struct MainWindowView: View {
                         ? (coordinator.connectedRemotes.first?.brand.displayName ?? L10n.tr("已连接", "Online"))
                         : L10n.tr("未连接", "Offline")
                 )
+                if coordinator.isMouseModeActive {
+                    sidebarStatusRow(
+                        dot: .active,
+                        label: L10n.tr("鼠标模式", "Mouse Mode"),
+                        value: L10n.tr("已开启", "Active")
+                    )
+                }
                 if coordinator.shouldShowGamepadInUI {
                     sidebarStatusRow(
                         dot: .active,

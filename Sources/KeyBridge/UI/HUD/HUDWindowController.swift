@@ -33,12 +33,47 @@ final class HUDWindowController {
     }
 
     func showVoiceDisconnected() {
-        let message = Label(L10n.tr("语音尚未连接", "Voice is not connected"), systemImage: "mic.slash")
-            .padding(12)
-            .background(DesignTokens.windowBackground)
-            .clipShape(RoundedRectangle(cornerRadius: DesignTokens.radiusLG))
-            .padding(8)
-        present(message, compact: true, duration: 2)
+        showStatusToast(
+            title: L10n.tr("语音尚未连接", "Voice is not connected"),
+            subtitle: nil,
+            systemImage: "mic.slash",
+            emphasized: false,
+            duration: 2.0
+        )
+    }
+
+    func showStatusToast(
+        title: String,
+        subtitle: String?,
+        systemImage: String,
+        emphasized: Bool = true,
+        duration: TimeInterval = 1.6
+    ) {
+        let toast = HStack(spacing: 10) {
+            IconBadgeTile(systemImage: systemImage, highlighted: emphasized, size: 24)
+            Text(title)
+                .font(.system(size: 13, weight: .semibold))
+                .foregroundStyle(DesignTokens.textPrimary)
+            if let subtitle, !subtitle.isEmpty {
+                Rectangle()
+                    .fill(DesignTokens.border)
+                    .frame(width: 1, height: 14)
+                Text(subtitle)
+                    .font(DesignTokens.fontCaption)
+                    .foregroundStyle(DesignTokens.textSecondary)
+            }
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 9)
+        .background(DesignTokens.windowBackground)
+        .clipShape(RoundedRectangle(cornerRadius: DesignTokens.radiusMD, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: DesignTokens.radiusMD, style: .continuous)
+                .strokeBorder(DesignTokens.borderStrong, lineWidth: 1)
+        )
+        .shadow(color: Color.black.opacity(0.16), radius: 14, x: 0, y: 4)
+        .padding(10)
+        present(toast, compact: true, duration: duration)
     }
 
     private func present<Content: View>(_ content: Content, compact: Bool, duration: TimeInterval) {

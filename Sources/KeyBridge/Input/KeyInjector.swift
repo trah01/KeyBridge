@@ -184,64 +184,20 @@ enum KeyInjector {
     }
 
     static func postScroll(lines: Int32) {
-        guard isAccessibilityTrusted,
-              let event = CGEvent(
-                scrollWheelEvent2Source: nil,
-                units: .line,
-                wheelCount: 1,
-                wheel1: lines,
-                wheel2: 0,
-                wheel3: 0
-              )
-        else { return }
-        event.setIntegerValueField(.eventSourceUserData, value: syntheticEventMarker)
-        event.post(tap: .cghidEventTap)
+        MouseInjector.postLineScroll(deltaY: lines, deltaX: 0)
     }
 
     static func postSmoothScroll(deltaY: Int32, deltaX: Int32 = 0) {
-        guard isAccessibilityTrusted,
-              let event = CGEvent(
-                scrollWheelEvent2Source: nil,
-                units: .pixel,
-                wheelCount: 2,
-                wheel1: deltaY,
-                wheel2: deltaX,
-                wheel3: 0
-              )
-        else { return }
-        event.setIntegerValueField(.eventSourceUserData, value: syntheticEventMarker)
-        event.post(tap: .cghidEventTap)
+        MouseInjector.postPixelScroll(deltaY: deltaY, deltaX: deltaX)
     }
 
     static func postMouseMove(deltaX: CGFloat, deltaY: CGFloat) {
-        guard isAccessibilityTrusted,
-              let current = CGEvent(source: nil)?.location
-        else { return }
-        let next = clampCursorPoint(CGPoint(x: current.x + deltaX, y: current.y + deltaY))
-        if let move = CGEvent(
-            mouseEventSource: nil,
-            mouseType: .mouseMoved,
-            mouseCursorPosition: next,
-            mouseButton: .left
-        ) {
-            move.setIntegerValueField(.eventSourceUserData, value: syntheticEventMarker)
-            move.post(tap: .cghidEventTap)
-        }
+        MouseInjector.moveCursor(byDeltaX: deltaX, deltaY: deltaY)
     }
 
     static func postMouseClick(button: CGMouseButton) {
-        guard isAccessibilityTrusted,
-              let location = CGEvent(source: nil)?.location
-        else { return }
-        let downType: CGEventType = button == .left ? .leftMouseDown : .rightMouseDown
-        let upType: CGEventType = button == .left ? .leftMouseUp : .rightMouseUp
-        guard let down = CGEvent(mouseEventSource: nil, mouseType: downType, mouseCursorPosition: location, mouseButton: button),
-              let up = CGEvent(mouseEventSource: nil, mouseType: upType, mouseCursorPosition: location, mouseButton: button)
-        else { return }
-        down.setIntegerValueField(.eventSourceUserData, value: syntheticEventMarker)
-        up.setIntegerValueField(.eventSourceUserData, value: syntheticEventMarker)
-        down.post(tap: .cghidEventTap)
-        up.post(tap: .cghidEventTap)
+        let kind: MouseClickKind = button == .left ? .leftClick : (button == .right ? .rightClick : .middleClick)
+        _ = MouseInjector.performClick(MouseClickAction(kind: kind, target: .currentCursor))
     }
 
     static func openApplication(_ app: AppBinding) {
@@ -257,6 +213,7 @@ enum KeyInjector {
     @discardableResult
     static func performPreset(_ preset: PresetAction) -> Bool {
         switch preset {
+        // 导航与编辑
         case .arrowUp: return postKey(code: 126)
         case .arrowDown: return postKey(code: 125)
         case .arrowLeft: return postKey(code: 123)
@@ -266,6 +223,17 @@ enum KeyInjector {
         case .deleteBackward: return postKey(code: 51)
         case .space: return postKey(code: 49)
         case .tab: return postKey(code: 48)
+        case .shiftTab: return postShortcut(RecordedShortcut(keyCode: 48, modifierFlags: .shift, keyLabel: "Tab"))
+        case .nextPane: return postShortcut(RecordedShortcut(keyCode: 48, modifierFlags: .control, keyLabel: "Tab"))
+        case .previousPane: return postShortcut(RecordedShortcut(keyCode: 48, modifierFlags: [.control, .shift], keyLabel: "Tab"))
+        case .browserBack: return postShortcut(RecordedShortcut(keyCode: 33, modifierFlags: .command, keyLabel: "["))
+        case .browserForward: return postShortcut(RecordedShortcut(keyCode: 30, modifierFlags: .command, keyLabel: "]"))
+        case .reload: return postShortcut(RecordedShortcut(keyCode: 15, modifierFlags: .command, keyLabel: "R"))
+        case .homeKey: return postKey(code: 115)
+        case .endKey: return postKey(code: 119)
+        case .zoomIn: return postShortcut(RecordedShortcut(keyCode: 24, modifierFlags: .command, keyLabel: "="))
+        case .zoomOut: return postShortcut(RecordedShortcut(keyCode: 27, modifierFlags: .command, keyLabel: "-"))
+        case .zoomReset: return postShortcut(RecordedShortcut(keyCode: 29, modifierFlags: .command, keyLabel: "0"))
         case .copy: return postShortcut(RecordedShortcut(keyCode: 8, modifierFlags: .command, keyLabel: "C"))
         case .paste: return postShortcut(RecordedShortcut(keyCode: 9, modifierFlags: .command, keyLabel: "V"))
         case .cut: return postShortcut(RecordedShortcut(keyCode: 7, modifierFlags: .command, keyLabel: "X"))
@@ -274,7 +242,10 @@ enum KeyInjector {
         case .selectAll: return postShortcut(RecordedShortcut(keyCode: 0, modifierFlags: .command, keyLabel: "A"))
         case .save: return postShortcut(RecordedShortcut(keyCode: 1, modifierFlags: .command, keyLabel: "S"))
         case .find: return postShortcut(RecordedShortcut(keyCode: 3, modifierFlags: .command, keyLabel: "F"))
+
+        // 窗口与系统
         case .appSwitcher: return postShortcut(RecordedShortcut(keyCode: 48, modifierFlags: .command, keyLabel: "Tab"))
+        case .switchAppWindow: return postShortcut(RecordedShortcut(keyCode: 50, modifierFlags: .command, keyLabel: "`"))
         case .showDesktop: return postKey(code: 103, flags: .maskSecondaryFn)
         case .missionControl: return postShortcut(RecordedShortcut(keyCode: 126, modifierFlags: .control, keyLabel: "↑"))
         case .spaceLeft: return postShortcut(RecordedShortcut(keyCode: 123, modifierFlags: .control, keyLabel: "←"))
@@ -285,18 +256,73 @@ enum KeyInjector {
         case .nextTab: return postShortcut(RecordedShortcut(keyCode: 30, modifierFlags: [.shift, .command], keyLabel: "]"))
         case .toggleFullScreen: return postShortcut(RecordedShortcut(keyCode: 3, modifierFlags: [.control, .command], keyLabel: "F"))
         case .screenshot: return postShortcut(RecordedShortcut(keyCode: 21, modifierFlags: [.shift, .command], keyLabel: "4"))
+        case .hideApp: return postShortcut(RecordedShortcut(keyCode: 4, modifierFlags: .command, keyLabel: "H"))
+        case .minimizeWindow: return postShortcut(RecordedShortcut(keyCode: 46, modifierFlags: .command, keyLabel: "M"))
+        case .spotlight: return postShortcut(RecordedShortcut(keyCode: 49, modifierFlags: .command, keyLabel: "Space"))
+        case .lockScreen: return postShortcut(RecordedShortcut(keyCode: 12, modifierFlags: [.control, .command], keyLabel: "Q"))
+        case .windowLeftHalf: return WindowGeometryService.applyWindowTile(.leftHalf)
+        case .windowRightHalf: return WindowGeometryService.applyWindowTile(.rightHalf)
+        case .windowMaximize: return WindowGeometryService.applyWindowTile(.maximize)
+        case .windowCenter: return WindowGeometryService.applyWindowTile(.center)
+
+        // 媒体与音量
         case .volumeUp: return postSystemMediaKey(0)
         case .volumeDown: return postSystemMediaKey(1)
         case .volumeMute: return postSystemMediaKey(7)
         case .playPause: return postSystemMediaKey(16)
         case .nextTrack: return postSystemMediaKey(17)
         case .previousTrack: return postSystemMediaKey(18)
-        case .scrollUp: postScroll(lines: 4); return true
-        case .scrollDown: postScroll(lines: -4); return true
+        case .fastForward: return postSystemMediaKey(19)
+        case .rewind: return postSystemMediaKey(20)
+        case .brightnessUp: return postSystemMediaKey(2)
+        case .brightnessDown: return postSystemMediaKey(3)
+
+        // 鼠标与滚动
+        case .scrollUp:
+            return MouseInjector.performScroll(MouseScrollAction(direction: .up, mode: .smoothPixel, amount: 4))
+        case .scrollDown:
+            return MouseInjector.performScroll(MouseScrollAction(direction: .down, mode: .smoothPixel, amount: 4))
+        case .scrollLeft:
+            return MouseInjector.performScroll(MouseScrollAction(direction: .left, mode: .smoothPixel, amount: 4))
+        case .scrollRight:
+            return MouseInjector.performScroll(MouseScrollAction(direction: .right, mode: .smoothPixel, amount: 4))
+        case .fastScrollUp:
+            return MouseInjector.performScroll(MouseScrollAction(direction: .up, mode: .smoothPixel, amount: 8))
+        case .fastScrollDown:
+            return MouseInjector.performScroll(MouseScrollAction(direction: .down, mode: .smoothPixel, amount: 8))
         case .pageUp: return postKey(code: 116)
         case .pageDown: return postKey(code: 121)
-        case .mouseLeftClick: postMouseClick(button: .left); return true
-        case .mouseRightClick: postMouseClick(button: .right); return true
+        case .mouseLeftClick:
+            return MouseInjector.performClick(MouseClickAction(kind: .leftClick))
+        case .mouseDoubleClick:
+            return MouseInjector.performClick(MouseClickAction(kind: .doubleClick))
+        case .mouseRightClick:
+            return MouseInjector.performClick(MouseClickAction(kind: .rightClick))
+        case .mouseMiddleClick:
+            return MouseInjector.performClick(MouseClickAction(kind: .middleClick))
+        case .mouseLeftHoldToggle:
+            _ = MouseInjector.toggleLeftButtonHold()
+            return true
+        case .mouseMoveUp:
+            MouseInjector.moveCursor(byDeltaX: 0, deltaY: -ButtonMotionEngine.cursorInitialNudgePoints)
+            return true
+        case .mouseMoveDown:
+            MouseInjector.moveCursor(byDeltaX: 0, deltaY: ButtonMotionEngine.cursorInitialNudgePoints)
+            return true
+        case .mouseMoveLeft:
+            MouseInjector.moveCursor(byDeltaX: -ButtonMotionEngine.cursorInitialNudgePoints, deltaY: 0)
+            return true
+        case .mouseMoveRight:
+            MouseInjector.moveCursor(byDeltaX: ButtonMotionEngine.cursorInitialNudgePoints, deltaY: 0)
+            return true
+        case .cursorToWindowLeft:
+            return MouseInjector.moveCursor(to: .windowRegion(.leftSidebar)) != nil
+        case .cursorToWindowRight:
+            return MouseInjector.moveCursor(to: .windowRegion(.rightPane)) != nil
+        case .cursorToWindowCenter:
+            return MouseInjector.moveCursor(to: .windowRegion(.center)) != nil
+        case .cursorToggleLeftRight:
+            return MouseInjector.moveCursor(to: .windowRegion(.toggleLeftRight)) != nil
         }
     }
 
@@ -328,26 +354,5 @@ enum KeyInjector {
             list.append(.function)
         }
         return list
-    }
-
-    private static func clampCursorPoint(_ point: CGPoint) -> CGPoint {
-        var displayCount: UInt32 = 0
-        guard CGGetActiveDisplayList(0, nil, &displayCount) == .success, displayCount > 0 else {
-            return point
-        }
-        var displays = Array(repeating: CGDirectDisplayID(0), count: Int(displayCount))
-        guard CGGetActiveDisplayList(displayCount, &displays, &displayCount) == .success else {
-            return point
-        }
-        let bounds = displays.prefix(Int(displayCount)).map(CGDisplayBounds)
-        if bounds.contains(where: { $0.contains(point) }) {
-            return point
-        }
-        let union = bounds.reduce(CGRect.null) { $0.union($1) }
-        guard !union.isNull else { return point }
-        return CGPoint(
-            x: min(max(point.x, union.minX), union.maxX - 1),
-            y: min(max(point.y, union.minY), union.maxY - 1)
-        )
     }
 }

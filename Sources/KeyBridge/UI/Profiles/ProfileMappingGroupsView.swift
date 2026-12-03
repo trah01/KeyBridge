@@ -171,7 +171,7 @@ struct ProfileMappingGroupsView: View {
                     HStack(spacing: 6) {
                         KeyCapBadge(
                             text: resolved.binding.singleClick.summary(profiles: coordinator.config.profiles),
-                            emphasized: resolved.binding.singleClick == .switchProfile || resolved.binding.singleClick == .triggerVoice,
+                            emphasized: resolved.binding.singleClick.isEmphasizedBadge,
                             muted: !resolved.binding.singleClick.isConfigured
                         )
                         if resolved.binding.doubleClick.isConfigured {
