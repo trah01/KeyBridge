@@ -6,6 +6,8 @@ Native macOS multi-profile remote & gamepad mapper and full-modifier voice input
 
 ## Overview
 
+**Motivation**: What started as using a Bluetooth remote as a mic for Vibe Coding grew out of the downtime between prompts and waiting for AI responses—wanting the remote in hand to actually work as a real remote for browsing, switching windows, and controlling media, not just a wireless microphone. Honestly, in day-to-day use, keyboard shortcuts paired with a hands-free open mic are still a bit more convenient—but since the remote is already bought, it shouldn't go to waste.
+
 `KeyBridge` unifies Bluetooth voice remotes and modern game controllers into a fast macOS desktop control and voice-dictation workflow. It features multi-profile button mapping, a non-activating macOS Input Source style floating switcher HUD, automatic frontmost-app profile switching, full left/right modifier voice triggers (including `Control`, `Shift`, and multi-key chords), live Light/Dark appearance modes, instant Chinese/English switching, and in-app updates powered by GitHub Releases.
 
 ## Key Features
