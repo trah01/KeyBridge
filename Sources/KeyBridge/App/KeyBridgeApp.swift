@@ -77,9 +77,14 @@ final class KeyBridgeAppDelegate: NSObject, NSApplicationDelegate, NSWindowDeleg
     }
 
     func windowWillClose(_ notification: Notification) {
+        coordinator.setKeyListening(false)
         if !coordinator.config.showDockIcon {
             NSApp.setActivationPolicy(.accessory)
         }
+    }
+
+    func applicationDidResignActive(_ notification: Notification) {
+        coordinator.setKeyListening(false)
     }
 
     private func applyAppearanceAndDockPolicy(_ config: AppConfig) {

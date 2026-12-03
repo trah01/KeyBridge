@@ -232,6 +232,7 @@ struct CleanButtonStyle: ButtonStyle {
     enum Variant {
         case primary
         case secondary
+        case tinted
         case destructive
         case ghost
     }
@@ -267,6 +268,7 @@ struct CleanButtonStyle: ButtonStyle {
         switch variant {
         case .primary: return .white
         case .secondary: return DesignTokens.textPrimary
+        case .tinted: return DesignTokens.accent
         case .destructive: return DesignTokens.statusError
         case .ghost: return DesignTokens.textSecondary
         }
@@ -278,6 +280,8 @@ struct CleanButtonStyle: ButtonStyle {
             return DesignTokens.accent.opacity(pressed ? 0.85 : (isHovered ? 0.92 : 1.0))
         case .secondary:
             return pressed ? DesignTokens.subtleSurface : (isHovered ? DesignTokens.hoverSurface : DesignTokens.cardBackground)
+        case .tinted:
+            return pressed ? DesignTokens.accentFlashSurface : DesignTokens.accentSurface
         case .destructive:
             return pressed ? DesignTokens.statusError.opacity(0.14) : (isHovered ? DesignTokens.statusError.opacity(0.08) : DesignTokens.cardBackground)
         case .ghost:
@@ -289,6 +293,7 @@ struct CleanButtonStyle: ButtonStyle {
         switch variant {
         case .primary: return DesignTokens.accent
         case .secondary: return isHovered ? DesignTokens.borderStrong : DesignTokens.border
+        case .tinted: return DesignTokens.accent
         case .destructive: return DesignTokens.statusError.opacity(0.35)
         case .ghost: return .clear
         }

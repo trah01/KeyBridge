@@ -70,6 +70,10 @@ enum DesignTokens {
         light: NSColor(calibratedRed: 0.667, green: 0.812, blue: 0.949, alpha: 1.0),
         dark: NSColor(calibratedRed: 0.208, green: 0.400, blue: 0.608, alpha: 1.0)
     ))
+    static let accentFlashSurface = Color(nsColor: adaptiveColor(
+        light: NSColor(calibratedRed: 0.812, green: 0.902, blue: 0.988, alpha: 1.0),
+        dark: NSColor(calibratedRed: 0.145, green: 0.278, blue: 0.435, alpha: 1.0)
+    ))
 
     // 语义状态色
     static let statusReady = accent
