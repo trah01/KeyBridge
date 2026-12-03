@@ -1,0 +1,17 @@
+# Swift Package Manager & Xcode
+.build/
+.swiftpm/
+DerivedData/
+xcuserdata/
+*.xcodeproj
+*.xcworkspace
+
+# Packaged Release Artifacts
+dist/
+
+# macOS & Local Environment
+.DS_Store
+.AppleDouble
+.LSOverride
+.env
+.env.*

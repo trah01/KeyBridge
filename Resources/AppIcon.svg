@@ -1,0 +1,22 @@
+<svg width="1024" height="1024" viewBox="0 0 1024 1024" xmlns="http://www.w3.org/2000/svg">
+  <!-- macOS 标准 824x824 居中圆角图标安全画布（纯色无渐变） -->
+  <rect x="100" y="100" width="824" height="824" rx="185" fill="#14161A" stroke="#2A2E37" stroke-width="14"/>
+
+  <!-- 左上：方向键十字模块 -->
+  <rect x="224" y="224" width="260" height="260" rx="68" fill="#232730" stroke="#363C4A" stroke-width="10"/>
+  <path d="M 354 292 V 416 M 292 354 H 416" stroke="#F2F4F8" stroke-width="30" stroke-linecap="round"/>
+
+  <!-- 右上：当前激活方案 / 语音高亮模块（主题蓝纯色） -->
+  <rect x="540" y="224" width="260" height="260" rx="68" fill="#0F6CBD"/>
+  <rect x="653" y="286" width="34" height="136" rx="17" fill="#FFFFFF"/>
+  <rect x="598" y="320" width="30" height="68" rx="15" fill="#FFFFFF" fill-opacity="0.82"/>
+  <rect x="712" y="320" width="30" height="68" rx="15" fill="#FFFFFF" fill-opacity="0.82"/>
+
+  <!-- 左下：控制器圆环按钮模块 -->
+  <rect x="224" y="540" width="260" height="260" rx="68" fill="#232730" stroke="#363C4A" stroke-width="10"/>
+  <circle cx="354" cy="670" r="52" fill="none" stroke="#F2F4F8" stroke-width="28"/>
+
+  <!-- 右下：方案/快捷键路由输出模块 -->
+  <rect x="540" y="540" width="260" height="260" rx="68" fill="#F2F4F8"/>
+  <path d="M 616 670 H 724 M 690 632 L 728 670 L 690 708" fill="none" stroke="#14161A" stroke-width="28" stroke-linecap="round" stroke-linejoin="round"/>
+</svg>
